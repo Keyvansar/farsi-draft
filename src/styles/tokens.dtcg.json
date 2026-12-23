@@ -169,6 +169,10 @@
           "$value": "{primitive.color.neutral.light-border}",
           "$extensions": { "modes": { "dark": "{primitive.color.neutral.dark-border}" } }
         },
+        "default": {
+          "$value": "{primitive.color.neutral.light-border}",
+          "$extensions": { "modes": { "dark": "{primitive.color.neutral.dark-border}" } }
+        },
         "focus": {
           "$value": "{primitive.color.brand.600}",
           "$extensions": { "modes": { "dark": "{primitive.color.brand.400}" } }

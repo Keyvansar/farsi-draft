@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc, isTauriRuntime, pickOpenPath, pickSavePath } from "../ipc/client";
 import { generateId, toPersianDigits } from "../ipc/persianLocal";
-import { BUILTIN_TEMPLATES, resolveEffectiveTemplate } from "../ipc/templates";
+import {
+  BUILTIN_TEMPLATES,
+  resolveEffectiveTemplate,
+  templateToLayoutPreset,
+} from "../ipc/templates";
 import type {
   BeatCard,
   DocumentMetaPatch,
@@ -63,6 +67,8 @@ export function useProjectSession({
   const paginateTimerRef = useRef<number | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const pendingMetaRef = useRef<DocumentMetaPatch | null>(null);
+  const syncSeqRef = useRef(0);
   const dirtyRef = useRef(false);
 
   docRef.current = doc;
@@ -167,30 +173,61 @@ export function useProjectSession({
     }
   }, []);
 
+  const runSyncNow = useCallback(
+    async (blocks: ScriptBlock[], meta?: DocumentMetaPatch) => {
+      const seq = ++syncSeqRef.current;
+      try {
+        const res = await ipc.syncBlocksAndPaginate(blocks, meta);
+        if (seq !== syncSeqRef.current) return;
+        setPagination(res.pagination);
+        setPreset(res.preset);
+        if (res.template) setActiveTemplate(res.template);
+        void refreshAnalytics();
+      } catch (err) {
+        if (seq === syncSeqRef.current) {
+          setErrorMsg(err instanceof Error ? err.message : String(err));
+        }
+      }
+    },
+    [refreshAnalytics]
+  );
+
   const scheduleSyncAndSave = useCallback(
-    (blocks: ScriptBlock[], meta?: DocumentMetaPatch) => {
+    (blocks: ScriptBlock[], meta?: DocumentMetaPatch, immediate = false) => {
       dirtyRef.current = true;
       setSaveStatus("unsaved");
 
-      if (paginateTimerRef.current !== null) window.clearTimeout(paginateTimerRef.current);
-      paginateTimerRef.current = window.setTimeout(async () => {
-        try {
-          const res = await ipc.syncBlocksAndPaginate(blocks, meta);
-          setPagination(res.pagination);
-          setPreset(res.preset);
-          if (res.template) setActiveTemplate(res.template);
-          void refreshAnalytics();
-        } catch (err) {
-          setErrorMsg(err instanceof Error ? err.message : String(err));
-        }
-      }, PAGINATE_DEBOUNCE_MS);
+      if (meta) {
+        pendingMetaRef.current = {
+          ...(pendingMetaRef.current ?? {}),
+          ...meta,
+        };
+      }
+
+      if (paginateTimerRef.current !== null) {
+        window.clearTimeout(paginateTimerRef.current);
+        paginateTimerRef.current = null;
+      }
+
+      if (immediate) {
+        const mergedMeta = pendingMetaRef.current ?? undefined;
+        pendingMetaRef.current = null;
+        void runSyncNow(blocks, mergedMeta);
+      } else {
+        paginateTimerRef.current = window.setTimeout(() => {
+          paginateTimerRef.current = null;
+          const mergedMeta = pendingMetaRef.current ?? undefined;
+          pendingMetaRef.current = null;
+          void runSyncNow(blocks, mergedMeta);
+        }, PAGINATE_DEBOUNCE_MS);
+      }
 
       if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = window.setTimeout(() => {
         void flushSave(false);
       }, AUTOSAVE_MS);
     },
-    [flushSave, refreshAnalytics]
+    [flushSave, runSyncNow]
   );
 
   const handleBlocksChange = useCallback(
@@ -206,25 +243,40 @@ export function useProjectSession({
 
   const handleMetaChange = useCallback(
     (patch: DocumentMetaPatch) => {
-      setDoc((prev) => {
-        if (!prev) return prev;
-        const next: ScriptDocument = {
-          ...prev,
-          mode: patch.mode ?? prev.mode,
-          layout_style: patch.layout_style ?? prev.layout_style,
-          font_preset: patch.font_preset ?? prev.font_preset,
-          paper_size: patch.paper_size ?? prev.paper_size,
-          script_direction: patch.script_direction ?? prev.script_direction,
-          template_id: patch.template_id ?? prev.template_id,
-          custom_template:
-            patch.custom_template !== undefined ? patch.custom_template : prev.custom_template,
+      const prev = docRef.current;
+      if (!prev) return;
+      let nextCustomTemplate =
+        patch.custom_template !== undefined ? patch.custom_template : prev.custom_template;
+      if (patch.paper_size && nextCustomTemplate) {
+        nextCustomTemplate = {
+          ...nextCustomTemplate,
+          paper_size: patch.paper_size,
+          page_width_mm: patch.paper_size === "a4" ? 210 : 215.9,
+          page_height_mm: patch.paper_size === "a4" ? 297 : 279.4,
         };
-        docRef.current = next;
-        const resolved = resolveEffectiveTemplate(next, templatesRef.current);
-        setActiveTemplate(resolved);
-        scheduleSyncAndSave(next.blocks, patch);
-        return next;
-      });
+      }
+      const next: ScriptDocument = {
+        ...prev,
+        mode: patch.mode ?? prev.mode,
+        layout_style: patch.layout_style ?? prev.layout_style,
+        font_preset: patch.font_preset ?? prev.font_preset,
+        paper_size: patch.paper_size ?? prev.paper_size,
+        script_direction: patch.script_direction ?? prev.script_direction,
+        template_id: patch.template_id ?? prev.template_id,
+        custom_template: nextCustomTemplate,
+      };
+      docRef.current = next;
+      const resolved = resolveEffectiveTemplate(next, templatesRef.current);
+      setDoc(next);
+      setActiveTemplate(resolved);
+      setPreset(templateToLayoutPreset(resolved));
+      scheduleSyncAndSave(
+        next.blocks,
+        nextCustomTemplate !== prev.custom_template && patch.custom_template === undefined
+          ? { ...patch, custom_template: nextCustomTemplate }
+          : patch,
+        true
+      );
     },
     [scheduleSyncAndSave]
   );
@@ -247,10 +299,9 @@ export function useProjectSession({
       const fontPreset = found.default_font_family.toLowerCase().includes("parastoo")
         ? "parastoo"
         : "vazirmatn";
-      setActiveTemplate(found);
       handleMetaChange({
         template_id: found.id,
-        custom_template: found.is_builtin ? null : found,
+        custom_template: found.is_builtin ? null : structuredClone(found),
         mode: found.base_mode,
         paper_size: found.paper_size,
         layout_style: layoutStyle,
@@ -270,15 +321,15 @@ export function useProjectSession({
       const fontPreset = tpl.default_font_family.toLowerCase().includes("parastoo")
         ? "parastoo"
         : "vazirmatn";
-      setActiveTemplate(tpl);
+      const cloned = structuredClone(tpl);
       handleMetaChange({
-        template_id: tpl.id,
-        custom_template: tpl,
-        mode: tpl.base_mode,
-        paper_size: tpl.paper_size,
+        template_id: cloned.id,
+        custom_template: cloned,
+        mode: cloned.base_mode,
+        paper_size: cloned.paper_size,
         layout_style: layoutStyle,
         font_preset: fontPreset,
-        script_direction: tpl.default_direction,
+        script_direction: cloned.default_direction,
       });
     },
     [handleMetaChange]
@@ -290,11 +341,10 @@ export function useProjectSession({
       setTemplates(updatedList);
       templatesRef.current = updatedList;
       if (docRef.current?.template_id === tpl.id) {
-        setActiveTemplate(tpl);
-        handleMetaChange({ template_id: tpl.id, custom_template: tpl });
+        handleApplyTemplateDefinition(tpl);
       }
     },
-    [handleMetaChange]
+    [handleApplyTemplateDefinition]
   );
 
   const handleDeleteCustomTemplate = useCallback(

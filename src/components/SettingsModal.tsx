@@ -59,7 +59,7 @@ const STYLE_KEYS: readonly StyleElementKey[] = [
 ];
 
 const FALLBACK_SYSTEM_FONTS = ["B Lotus", "B Nazanin", "Calibri"];
-const ZOOM_OPTIONS = [85, 100, 115, 125] as const;
+const ZOOM_OPTIONS = [75, 85, 100, 115, 125, 140, 150] as const;
 
 export interface SettingsModalProps {
   open: boolean;
@@ -99,17 +99,21 @@ function unitToMm(val: number, unit: DimUnit): number {
 function specPreviewStyle(
   spec: ElementStyleSpec,
   defaultFont: string,
-  defaultLatinFont: string
+  defaultLatinFont: string,
+  isLtr = false
 ): React.CSSProperties {
   const persian = spec.font_family || defaultFont;
   const latin = spec.latin_font_family || defaultLatinFont;
   return {
-    fontFamily: `"${persian}", "${latin}", sans-serif`,
+    fontFamily: isLtr
+      ? `"${latin}", "IBM Plex Sans", "${persian}", sans-serif`
+      : `"${persian}", "${latin}", "Parastoo", "Vazirmatn", "IBM Plex Sans", sans-serif`,
     fontSize: `${Math.max(8, Math.min(20, spec.font_size_pt * 0.85))}px`,
     fontWeight: spec.bold ? 700 : 400,
     fontStyle: spec.italic ? "italic" : "normal",
     textDecoration: spec.underline ? "underline" : "none",
     textAlign: spec.align,
+    color: spec.muted ? "var(--color-text-secondary)" : undefined,
     paddingInlineStart: `${Math.max(0, spec.indent_start_mm * 0.65)}px`,
     paddingInlineEnd: `${Math.max(0, spec.indent_end_mm * 0.65)}px`,
     marginBlockStart: `${Math.max(0, spec.space_before_pt * 0.5)}px`,
@@ -171,9 +175,10 @@ export function SettingsModal({
   const [busy, setBusy] = useState(false);
 
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setActiveTab(initialTab);
       setDraft(template);
       setSaveError(null);
@@ -181,6 +186,7 @@ export function SettingsModal({
       setConfirmDeleteId(null);
       setRenamingId(null);
     }
+    wasOpenRef.current = open;
   }, [open, initialTab, template]);
 
   const { bundledFonts, systemFonts } = useMemo(() => {
@@ -354,34 +360,41 @@ export function SettingsModal({
     id: string,
     label: string,
     value: string | null | undefined,
-    onChange: (val: string | null) => void
-  ) => (
-    <label className="form-field" htmlFor={id}>
-      <span className="form-label">{label}</span>
-      <select
-        id={id}
-        className="form-input form-input--compact"
-        value={value ?? ""}
-        onChange={(e) => onChange(e.target.value || null)}
-      >
-        <option value="">{t.templateDefaultOption}</option>
-        <optgroup label={t.bundledFontsGroup}>
-          {bundledFonts.map((f) => (
-            <option key={`b-${f}`} value={f}>
-              {f}
-            </option>
-          ))}
-        </optgroup>
-        <optgroup label={t.systemFontsGroup}>
-          {systemFonts.map((f) => (
-            <option key={`s-${f}`} value={f}>
-              {f}
-            </option>
-          ))}
-        </optgroup>
-      </select>
-    </label>
-  );
+    onChange: (val: string | null) => void,
+    options?: { allowDefault?: boolean; defaultFontHint?: string }
+  ) => {
+    const allowDefault = options?.allowDefault ?? true;
+    const defaultLabel = options?.defaultFontHint
+      ? `${t.templateDefaultOption} (${options.defaultFontHint})`
+      : t.templateDefaultOption;
+    return (
+      <label className="form-field" htmlFor={id}>
+        <span className="form-label">{label}</span>
+        <select
+          id={id}
+          className="form-input form-input--compact"
+          value={value ?? ""}
+          onChange={(e) => onChange(e.target.value || null)}
+        >
+          {allowDefault && <option value="">{defaultLabel}</option>}
+          <optgroup label={t.bundledFontsGroup}>
+            {bundledFonts.map((f) => (
+              <option key={`b-${f}`} value={f}>
+                {f}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label={t.systemFontsGroup}>
+            {systemFonts.map((f) => (
+              <option key={`s-${f}`} value={f}>
+                {f}
+              </option>
+            ))}
+          </optgroup>
+        </select>
+      </label>
+    );
+  };
 
   return (
     <StudioDialog
@@ -474,14 +487,19 @@ export function SettingsModal({
               </div>
 
               <div className="form-two-col">
-                {renderFontSelect("style-font-fa", t.fontFamily, activeSpec.font_family, (v) =>
-                  updateSpec({ font_family: v })
+                {renderFontSelect(
+                  "style-font-fa",
+                  t.fontFamily,
+                  activeSpec.font_family,
+                  (v) => updateSpec({ font_family: v }),
+                  { defaultFontHint: draft.default_font_family }
                 )}
                 {renderFontSelect(
                   "style-font-en",
                   t.latinFontFamily,
                   activeSpec.latin_font_family,
-                  (v) => updateSpec({ latin_font_family: v })
+                  (v) => updateSpec({ latin_font_family: v }),
+                  { defaultFontHint: draft.default_latin_font_family }
                 )}
               </div>
 
@@ -648,20 +666,37 @@ export function SettingsModal({
                 </label>
               </div>
 
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={activeSpec.keep_with_next}
-                  onChange={(e) => updateSpec({ keep_with_next: e.target.checked })}
-                />
-                <span>{t.keepWithNext}</span>
-              </label>
+              <div className="checkbox-row">
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={activeSpec.keep_with_next}
+                    onChange={(e) => updateSpec({ keep_with_next: e.target.checked })}
+                  />
+                  <span>{t.keepWithNext}</span>
+                </label>
+
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={activeSpec.muted}
+                    onChange={(e) => updateSpec({ muted: e.target.checked })}
+                  />
+                  <span>{t.mutedStyle}</span>
+                </label>
+              </div>
             </div>
 
             <div className="settings-preview-col" aria-label={t.livePreview}>
               <h3 className="analytics-section-title">{t.livePreview}</h3>
               <div className="settings-live-preview" dir={draft.default_direction}>
                 <div
+                  className={
+                    selectedElement === "act_heading"
+                      ? "settings-preview-item settings-preview-active"
+                      : "settings-preview-item"
+                  }
+                  onClick={() => setSelectedElement("act_heading")}
                   style={specPreviewStyle(
                     draft.act_heading,
                     draft.default_font_family,
@@ -671,6 +706,12 @@ export function SettingsModal({
                   پرده اول
                 </div>
                 <div
+                  className={
+                    selectedElement === "scene_heading"
+                      ? "settings-preview-item settings-preview-active"
+                      : "settings-preview-item"
+                  }
+                  onClick={() => setSelectedElement("scene_heading")}
                   style={specPreviewStyle(
                     draft.scene_heading,
                     draft.default_font_family,
@@ -680,6 +721,12 @@ export function SettingsModal({
                   ۱. داخلی - ایستگاه قطار - شب
                 </div>
                 <div
+                  className={
+                    selectedElement === "action"
+                      ? "settings-preview-item settings-preview-active"
+                      : "settings-preview-item"
+                  }
+                  onClick={() => setSelectedElement("action")}
                   style={specPreviewStyle(
                     draft.action,
                     draft.default_font_family,
@@ -689,53 +736,205 @@ export function SettingsModal({
                   سارا چمدانش را روی سکو می‌گذارد و به ساعت قدیمی ایستگاه نگاه می‌کند.
                 </div>
                 <div
+                  className={
+                    selectedElement === "shot"
+                      ? "settings-preview-item settings-preview-active"
+                      : "settings-preview-item"
+                  }
+                  onClick={() => setSelectedElement("shot")}
                   style={specPreviewStyle(
-                    draft.character,
+                    draft.shot,
                     draft.default_font_family,
                     draft.default_latin_font_family
                   )}
                 >
-                  سارا
+                  نمای نزدیک — عقربه‌های ساعت
                 </div>
+
+                {draft.dialogue_layout === "inline_hanging_column" ? (
+                  <div className="settings-preview-hanging-row">
+                    <div
+                      className={
+                        selectedElement === "character"
+                          ? "settings-preview-item settings-preview-hanging-speaker settings-preview-active"
+                          : "settings-preview-item settings-preview-hanging-speaker"
+                      }
+                      onClick={() => setSelectedElement("character")}
+                      style={{
+                        ...specPreviewStyle(
+                          draft.character,
+                          draft.default_font_family,
+                          draft.default_latin_font_family
+                        ),
+                        inlineSize: `${Math.max(24, draft.speaker_column_mm * 1.4)}px`,
+                        paddingInlineStart: 0,
+                        paddingInlineEnd: 0,
+                      }}
+                    >
+                      سارا{draft.speaker_suffix}
+                    </div>
+                    <div className="settings-preview-hanging-body">
+                      <div
+                        className={
+                          selectedElement === "parenthetical"
+                            ? "settings-preview-item settings-preview-active"
+                            : "settings-preview-item"
+                        }
+                        onClick={() => setSelectedElement("parenthetical")}
+                        style={{
+                          ...specPreviewStyle(
+                            draft.parenthetical,
+                            draft.default_font_family,
+                            draft.default_latin_font_family
+                          ),
+                          paddingInlineStart: 0,
+                        }}
+                      >
+                        (با مکث کوتاه)
+                      </div>
+                      <div
+                        className={
+                          selectedElement === "dialogue"
+                            ? "settings-preview-item settings-preview-active"
+                            : "settings-preview-item"
+                        }
+                        onClick={() => setSelectedElement("dialogue")}
+                        style={{
+                          ...specPreviewStyle(
+                            draft.dialogue,
+                            draft.default_font_family,
+                            draft.default_latin_font_family
+                          ),
+                          paddingInlineStart: 0,
+                        }}
+                      >
+                        فکر می‌کردم قطار ساعت نه حرکت می‌کند،{" "}
+                        <span
+                          className={
+                            selectedElement === "inline_parenthetical"
+                              ? "settings-preview-active"
+                              : undefined
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedElement("inline_parenthetical");
+                          }}
+                          style={specPreviewStyle(
+                            draft.inline_parenthetical,
+                            draft.default_font_family,
+                            draft.default_latin_font_family
+                          )}
+                        >
+                          (لبخند تلخ)
+                        </span>{" "}
+                        اما مثل اینکه دیر رسیدم.
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      className={
+                        selectedElement === "character"
+                          ? "settings-preview-item settings-preview-active"
+                          : "settings-preview-item"
+                      }
+                      onClick={() => setSelectedElement("character")}
+                      style={specPreviewStyle(
+                        draft.character,
+                        draft.default_font_family,
+                        draft.default_latin_font_family
+                      )}
+                    >
+                      سارا{draft.speaker_suffix}
+                    </div>
+                    <div
+                      className={
+                        selectedElement === "parenthetical"
+                          ? "settings-preview-item settings-preview-active"
+                          : "settings-preview-item"
+                      }
+                      onClick={() => setSelectedElement("parenthetical")}
+                      style={specPreviewStyle(
+                        draft.parenthetical,
+                        draft.default_font_family,
+                        draft.default_latin_font_family
+                      )}
+                    >
+                      (با مکث کوتاه)
+                    </div>
+                    <div
+                      className={
+                        selectedElement === "dialogue"
+                          ? "settings-preview-item settings-preview-active"
+                          : "settings-preview-item"
+                      }
+                      onClick={() => setSelectedElement("dialogue")}
+                      style={specPreviewStyle(
+                        draft.dialogue,
+                        draft.default_font_family,
+                        draft.default_latin_font_family
+                      )}
+                    >
+                      فکر می‌کردم قطار ساعت نه حرکت می‌کند،{" "}
+                      <span
+                        className={
+                          selectedElement === "inline_parenthetical"
+                            ? "settings-preview-active"
+                            : undefined
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedElement("inline_parenthetical");
+                        }}
+                        style={specPreviewStyle(
+                          draft.inline_parenthetical,
+                          draft.default_font_family,
+                          draft.default_latin_font_family
+                        )}
+                      >
+                        (لبخند تلخ)
+                      </span>{" "}
+                      اما مثل اینکه دیر رسیدم.
+                    </div>
+                  </>
+                )}
+
                 <div
+                  className={
+                    selectedElement === "stage_direction"
+                      ? "settings-preview-item settings-preview-active"
+                      : "settings-preview-item"
+                  }
+                  onClick={() => setSelectedElement("stage_direction")}
                   style={specPreviewStyle(
-                    draft.parenthetical,
+                    draft.stage_direction,
                     draft.default_font_family,
                     draft.default_latin_font_family
                   )}
                 >
-                  (با مکث کوتاه)
-                </div>
-                <div
-                  style={specPreviewStyle(
-                    draft.dialogue,
-                    draft.default_font_family,
-                    draft.default_latin_font_family
-                  )}
-                >
-                  فکر می‌کردم قطار ساعت نه حرکت می‌کند،{" "}
-                  <span
-                    style={specPreviewStyle(
-                      draft.inline_parenthetical,
-                      draft.default_font_family,
-                      draft.default_latin_font_family
-                    )}
-                  >
-                    (لبخند تلخ)
-                  </span>{" "}
-                  اما مثل اینکه دیر رسیدم.
+                  (صدای سوت قطار از دور می‌آید و نور سکو کم می‌شود.)
                 </div>
                 <div
                   dir="ltr"
+                  className="settings-preview-item"
+                  onClick={() => setSelectedElement("action")}
                   style={specPreviewStyle(
                     draft.action,
                     draft.default_font_family,
-                    draft.default_latin_font_family
+                    draft.default_latin_font_family,
+                    true
                   )}
                 >
                   EXT. PLATFORM - NIGHT — Train whistle fades.
                 </div>
                 <div
+                  className={
+                    selectedElement === "transition"
+                      ? "settings-preview-item settings-preview-active"
+                      : "settings-preview-item"
+                  }
+                  onClick={() => setSelectedElement("transition")}
                   style={specPreviewStyle(
                     draft.transition,
                     draft.default_font_family,
@@ -786,6 +985,27 @@ export function SettingsModal({
                   </button>
                 </div>
               </div>
+            </div>
+
+            <div className="form-two-col">
+              {renderFontSelect(
+                "page-default-font-fa",
+                t.defaultFontFamily,
+                draft.default_font_family,
+                (v) => {
+                  if (v) setDraft((p) => ({ ...p, default_font_family: v }));
+                },
+                { allowDefault: false }
+              )}
+              {renderFontSelect(
+                "page-default-font-en",
+                t.defaultLatinFontFamily,
+                draft.default_latin_font_family,
+                (v) => {
+                  if (v) setDraft((p) => ({ ...p, default_latin_font_family: v }));
+                },
+                { allowDefault: false }
+              )}
             </div>
 
             <fieldset className="form-fieldset">
@@ -876,12 +1096,34 @@ export function SettingsModal({
                     id="dialogue-layout-select"
                     className="form-input form-input--compact"
                     value={draft.dialogue_layout}
-                    onChange={(e) =>
-                      setDraft((p) => ({
-                        ...p,
-                        dialogue_layout: e.target.value as DialogueLayout,
-                      }))
-                    }
+                    onChange={(e) => {
+                      const nextLayout = e.target.value as DialogueLayout;
+                      setDraft((p) => {
+                        if (nextLayout === "inline_hanging_column") {
+                          const col = p.speaker_column_mm > 0 ? p.speaker_column_mm : 36;
+                          const gutter = p.speaker_gutter_mm > 0 ? p.speaker_gutter_mm : 4;
+                          const hang = Number((col + gutter).toFixed(2));
+                          return {
+                            ...p,
+                            dialogue_layout: nextLayout,
+                            speaker_column_mm: col,
+                            speaker_gutter_mm: gutter,
+                            dialogue: {
+                              ...p.dialogue,
+                              indent_start_mm: hang,
+                            },
+                            parenthetical: {
+                              ...p.parenthetical,
+                              indent_start_mm: hang,
+                            },
+                          };
+                        }
+                        return {
+                          ...p,
+                          dialogue_layout: nextLayout,
+                        };
+                      });
+                    }}
                   >
                     <option value="stacked_block">{t.layoutStacked}</option>
                     <option value="inline_hanging_column">{t.layoutHanging}</option>
@@ -916,12 +1158,31 @@ export function SettingsModal({
                     step={unit === "cm" ? 0.1 : 1}
                     className="form-input form-input--compact"
                     value={mmToUnit(draft.speaker_column_mm, unit)}
-                    onChange={(e) =>
-                      setDraft((p) => ({
-                        ...p,
-                        speaker_column_mm: unitToMm(Number(e.target.value), unit),
-                      }))
-                    }
+                    onChange={(e) => {
+                      const nextCol = Math.max(0, unitToMm(Number(e.target.value), unit));
+                      setDraft((p) => {
+                        const prevTotal = Number(
+                          (p.speaker_column_mm + p.speaker_gutter_mm).toFixed(2)
+                        );
+                        const nextTotal = Number((nextCol + p.speaker_gutter_mm).toFixed(2));
+                        const syncDial =
+                          p.dialogue_layout === "inline_hanging_column" &&
+                          Math.abs(p.dialogue.indent_start_mm - prevTotal) < 0.25;
+                        const syncParen =
+                          p.dialogue_layout === "inline_hanging_column" &&
+                          Math.abs(p.parenthetical.indent_start_mm - prevTotal) < 0.25;
+                        return {
+                          ...p,
+                          speaker_column_mm: nextCol,
+                          dialogue: syncDial
+                            ? { ...p.dialogue, indent_start_mm: nextTotal }
+                            : p.dialogue,
+                          parenthetical: syncParen
+                            ? { ...p.parenthetical, indent_start_mm: nextTotal }
+                            : p.parenthetical,
+                        };
+                      });
+                    }}
                   />
                 </label>
 
@@ -936,12 +1197,31 @@ export function SettingsModal({
                     step={unit === "cm" ? 0.1 : 1}
                     className="form-input form-input--compact"
                     value={mmToUnit(draft.speaker_gutter_mm, unit)}
-                    onChange={(e) =>
-                      setDraft((p) => ({
-                        ...p,
-                        speaker_gutter_mm: unitToMm(Number(e.target.value), unit),
-                      }))
-                    }
+                    onChange={(e) => {
+                      const nextGutter = Math.max(0, unitToMm(Number(e.target.value), unit));
+                      setDraft((p) => {
+                        const prevTotal = Number(
+                          (p.speaker_column_mm + p.speaker_gutter_mm).toFixed(2)
+                        );
+                        const nextTotal = Number((p.speaker_column_mm + nextGutter).toFixed(2));
+                        const syncDial =
+                          p.dialogue_layout === "inline_hanging_column" &&
+                          Math.abs(p.dialogue.indent_start_mm - prevTotal) < 0.25;
+                        const syncParen =
+                          p.dialogue_layout === "inline_hanging_column" &&
+                          Math.abs(p.parenthetical.indent_start_mm - prevTotal) < 0.25;
+                        return {
+                          ...p,
+                          speaker_gutter_mm: nextGutter,
+                          dialogue: syncDial
+                            ? { ...p.dialogue, indent_start_mm: nextTotal }
+                            : p.dialogue,
+                          parenthetical: syncParen
+                            ? { ...p.parenthetical, indent_start_mm: nextTotal }
+                            : p.parenthetical,
+                        };
+                      });
+                    }}
                   />
                 </label>
               </div>

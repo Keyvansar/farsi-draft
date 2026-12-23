@@ -496,12 +496,22 @@ export function getBuiltinTemplate(id: string): TemplateDefinition | undefined {
   return found ? structuredClone(found) : undefined;
 }
 
+function applyPaperSize(tpl: TemplateDefinition, paperSize: PaperSize): TemplateDefinition {
+  if (tpl.paper_size === paperSize) return tpl;
+  return {
+    ...tpl,
+    paper_size: paperSize,
+    page_width_mm: paperSize === "a4" ? 210.0 : 215.9,
+    page_height_mm: paperSize === "a4" ? 297.0 : 279.4,
+  };
+}
+
 export function resolveEffectiveTemplate(
   doc: ScriptDocument,
   allTemplates?: TemplateDefinition[]
 ): TemplateDefinition {
   if (doc.custom_template) {
-    return doc.custom_template;
+    return applyPaperSize(doc.custom_template, doc.paper_size);
   }
   const tplId = doc.template_id;
   if (tplId) {
@@ -514,7 +524,7 @@ export function resolveEffectiveTemplate(
       if (tplId === "iranian_classic_inline" && doc.paper_size !== matched.paper_size) {
         return buildIranianClassicInlineTemplate(doc.paper_size, fontFamilyName(doc.font_preset));
       }
-      return matched;
+      return applyPaperSize(matched, doc.paper_size);
     }
   }
   const font = fontFamilyName(doc.font_preset);
@@ -577,3 +587,113 @@ export function templateToLayoutPreset(tpl: TemplateDefinition): LayoutPreset {
     transition: toGeom(tpl.transition),
   };
 }
+
+function quoteFontName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  return /^['"].*['"]$/.test(trimmed) ? trimmed : `'${trimmed.replace(/'/g, "\\'")}'`;
+}
+
+export function buildRtlFontStack(faFont: string, latinFont: string): string {
+  const fa = quoteFontName(faFont) || "'Vazirmatn'";
+  const latin = quoteFontName(latinFont) || "'IBM Plex Sans'";
+  if (latinFont.trim() === "IBM Plex Sans") {
+    return `'IBM Plex Sans', ${fa}, 'Parastoo', 'Vazirmatn', sans-serif`;
+  }
+  return `${fa}, ${latin}, 'Parastoo', 'Vazirmatn', sans-serif`;
+}
+
+export function buildLtrFontStack(faFont: string, latinFont: string): string {
+  const fa = quoteFontName(faFont) || "'Vazirmatn'";
+  const latin = quoteFontName(latinFont) || "'IBM Plex Sans'";
+  return `${latin}, ${fa}, 'IBM Plex Sans', 'Vazirmatn', sans-serif`;
+}
+
+export function buildTemplateCssVars(
+  template: TemplateDefinition,
+  preset: LayoutPreset
+): Record<string, string> {
+  const fallbackHangMm = Math.max(
+    0,
+    (template.speaker_column_mm || 0) + (template.speaker_gutter_mm || 0)
+  );
+  const dialHangMm =
+    template.dialogue.indent_start_mm > 0 ? template.dialogue.indent_start_mm : fallbackHangMm;
+  const parenHangMm =
+    template.parenthetical.indent_start_mm > 0
+      ? template.parenthetical.indent_start_mm
+      : fallbackHangMm;
+
+  const vars: Record<string, string> = {
+    "--preset-page-width": `${template.page_width_mm || preset.page_width_mm}mm`,
+    "--preset-page-min-height": `${template.page_height_mm || preset.page_height_mm}mm`,
+    "--preset-margin-top": `${template.margin_top_mm ?? preset.margin_top_mm}mm`,
+    "--preset-margin-bottom": `${template.margin_bottom_mm ?? preset.margin_bottom_mm}mm`,
+    "--preset-margin-start": `${template.margin_inline_start_mm ?? preset.margin_inline_start_mm}mm`,
+    "--preset-margin-end": `${template.margin_inline_end_mm ?? preset.margin_inline_end_mm}mm`,
+    "--preset-char-start": `${preset.character.inset_start_mm}mm`,
+    "--preset-char-end": `${preset.character.inset_end_mm}mm`,
+    "--preset-char-width": `${preset.character.width_mm}mm`,
+    "--preset-paren-start": `${preset.parenthetical.inset_start_mm}mm`,
+    "--preset-paren-end": `${preset.parenthetical.inset_end_mm}mm`,
+    "--preset-paren-width": `${preset.parenthetical.width_mm}mm`,
+    "--preset-dial-start": `${preset.dialogue.inset_start_mm}mm`,
+    "--preset-dial-end": `${preset.dialogue.inset_end_mm}mm`,
+    "--preset-dial-width": `${preset.dialogue.width_mm}mm`,
+    "--preset-stage-start": `${preset.stage_direction.inset_start_mm}mm`,
+    "--preset-stage-end": `${preset.stage_direction.inset_end_mm}mm`,
+    "--preset-speaker-col": `${template.speaker_column_mm ?? preset.speaker_column_mm ?? 34}mm`,
+    "--preset-speaker-gutter": `${template.speaker_gutter_mm ?? preset.speaker_gutter_mm ?? 4}mm`,
+    "--script-font-stack": buildRtlFontStack(
+      template.default_font_family,
+      template.default_latin_font_family
+    ),
+    "--script-font-stack-ltr": buildLtrFontStack(
+      template.default_font_family,
+      template.default_latin_font_family
+    ),
+    "--tpl-speaker-col": `${template.speaker_column_mm}mm`,
+    "--tpl-speaker-gutter": `${template.speaker_gutter_mm}mm`,
+    "--tpl-dial-hang-indent": `${dialHangMm}mm`,
+    "--tpl-paren-hang-indent": `${parenHangMm}mm`,
+    "--tpl-speaker-suffix": `"${template.speaker_suffix.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`,
+  };
+
+  const elementSpecs: readonly [string, ElementStyleSpec][] = [
+    ["act", template.act_heading],
+    ["scene", template.scene_heading],
+    ["action", template.action],
+    ["char", template.character],
+    ["paren", template.parenthetical],
+    ["inline-paren", template.inline_parenthetical],
+    ["dial", template.dialogue],
+    ["stage", template.stage_direction],
+    ["trans", template.transition],
+    ["shot", template.shot],
+  ];
+
+  for (const [key, s] of elementSpecs) {
+    const elFa = s.font_family?.trim() || template.default_font_family;
+    const elLatin = s.latin_font_family?.trim() || template.default_latin_font_family;
+    vars[`--el-${key}-font`] = buildRtlFontStack(elFa, elLatin);
+    vars[`--el-${key}-font-ltr`] = buildLtrFontStack(elFa, elLatin);
+    vars[`--el-${key}-size`] = `${s.font_size_pt}pt`;
+    vars[`--el-${key}-weight`] = s.bold ? "700" : "400";
+    vars[`--el-${key}-style`] = s.italic ? "italic" : "normal";
+    vars[`--el-${key}-decoration`] = s.underline ? "underline" : "none";
+    vars[`--el-${key}-align`] = s.align;
+    vars[`--el-${key}-color`] = s.muted
+      ? "var(--color-text-secondary)"
+      : key === "act"
+      ? "var(--color-text-accent)"
+      : "var(--color-page-sheet-ink)";
+    vars[`--el-${key}-indent-start`] = `${s.indent_start_mm}mm`;
+    vars[`--el-${key}-indent-end`] = `${s.indent_end_mm}mm`;
+    vars[`--el-${key}-before`] = `${s.space_before_pt}pt`;
+    vars[`--el-${key}-after`] = `${s.space_after_pt}pt`;
+    vars[`--el-${key}-lh`] = String(s.line_height_ratio);
+  }
+
+  return vars;
+}
+

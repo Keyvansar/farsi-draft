@@ -6,18 +6,15 @@ import {
   FilePlus2,
   FileText,
   FolderOpen,
-  Globe,
   Highlighter,
   History,
   Italic,
   MessageSquareText,
-  Moon,
   PanelLeft,
   PanelRight,
+  Pilcrow,
   Save,
-  Settings,
   Sparkles,
-  Sun,
   Underline,
 } from "lucide-react";
 import type {
@@ -80,22 +77,19 @@ export interface TopToolbarProps {
 }
 
 export function TopToolbar(props: TopToolbarProps) {
-  const { locale, dir, theme, activeMarks } = props;
+  const { locale, dir, activeMarks } = props;
   const t = MESSAGES[locale];
   const [newMenuOpen, setNewMenuOpen] = useState(false);
-  const [langMenuOpen, setLangMenuOpen] = useState(false);
 
   useEffect(() => {
-    if (!newMenuOpen && !langMenuOpen) return;
+    if (!newMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target?.closest("[data-menu-anchor='new']")) setNewMenuOpen(false);
-      if (!target?.closest("[data-menu-anchor='lang']")) setLangMenuOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setNewMenuOpen(false);
-        setLangMenuOpen(false);
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -104,41 +98,42 @@ export function TopToolbar(props: TopToolbarProps) {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [newMenuOpen, langMenuOpen]);
+  }, [newMenuOpen]);
 
   return (
     <header className="top-toolbar" dir={dir} lang={locale}>
-      {/* Group 1: Project / File */}
+      {/* Group 1: Navigator & Quick File Actions */}
       <div className="toolbar-group" role="group" aria-label={t.toolbarLabel}>
         <button
           ref={props.navToggleRef}
           type="button"
-          className="tool-btn"
+          className="tool-btn tool-btn--icon"
           aria-pressed={props.navigatorOpen}
           aria-label={t.toggleNavigator}
-          title={t.toggleNavigator}
+          title={`${t.toggleNavigator} (Ctrl+\\)`}
           onClick={props.onToggleNavigator}
         >
           {dir === "rtl" ? (
-            <PanelRight size={16} aria-hidden="true" />
+            <PanelRight size={15} aria-hidden="true" />
           ) : (
-            <PanelLeft size={16} aria-hidden="true" />
+            <PanelLeft size={15} aria-hidden="true" />
           )}
         </button>
 
-        <span className="brand-mark">{t.appName}</span>
         <span className="toolbar-divider" aria-hidden="true" />
 
         <div className="menu-anchor" data-menu-anchor="new">
           <button
             type="button"
-            className="tool-btn"
+            className="tool-btn tool-btn--icon"
+            aria-label={t.newProject}
+            title={t.newProject}
             aria-haspopup="menu"
             aria-expanded={newMenuOpen}
             onClick={() => setNewMenuOpen((o) => !o)}
           >
             <FilePlus2 size={15} aria-hidden="true" />
-            <span>{t.newProject}</span>
+            <span className="toolbar-btn-label toolbar-btn-label--wide">{t.newProject}</span>
           </button>
           {newMenuOpen && (
             <ul className="dropdown-menu" role="menu">
@@ -185,23 +180,30 @@ export function TopToolbar(props: TopToolbarProps) {
           )}
         </div>
 
-        <button type="button" className="tool-btn" onClick={props.onOpenProject}>
+        <button
+          type="button"
+          className="tool-btn tool-btn--icon"
+          aria-label={t.openProject}
+          title={`${t.openProject} (Ctrl+O)`}
+          onClick={props.onOpenProject}
+        >
           <FolderOpen size={15} aria-hidden="true" />
-          <span>{t.openProject}</span>
         </button>
 
         <button
           type="button"
           className="tool-btn tool-btn--primary"
+          aria-label={t.saveProject}
+          title={`${t.saveProject} (Ctrl+S)`}
           onClick={props.onSaveProject}
         >
-          <Save size={15} aria-hidden="true" />
+          <Save size={14} aria-hidden="true" />
           <span>{t.saveProject}</span>
         </button>
 
         <button
           type="button"
-          className="tool-btn"
+          className="tool-btn tool-btn--icon"
           aria-label={t.titlePage}
           title={t.titlePage}
           onClick={props.onOpenTitlePage}
@@ -211,7 +213,7 @@ export function TopToolbar(props: TopToolbarProps) {
 
         <button
           type="button"
-          className="tool-btn"
+          className="tool-btn tool-btn--icon"
           aria-label={t.snapshots}
           title={t.snapshots}
           onClick={props.onOpenSnapshots}
@@ -221,21 +223,23 @@ export function TopToolbar(props: TopToolbarProps) {
 
         <button
           type="button"
-          className="tool-btn"
+          className="tool-btn tool-btn--icon"
           aria-label={t.exportImport}
-          title={t.exportImport}
+          title={`${t.exportImport} (Ctrl+Shift+E)`}
           onClick={props.onOpenExport}
         >
           <Download size={15} aria-hidden="true" />
-          <span>{locale === "fa" ? "خروجی" : "Export"}</span>
+          <span className="toolbar-btn-label toolbar-btn-label--wide">
+            {locale === "fa" ? "خروجی" : "Export"}
+          </span>
         </button>
       </div>
 
-      {/* Group 2: Element, Mode, Template & Inline Marks */}
-      <div className="toolbar-group">
+      {/* Group 2: Element, Mode, Template, Inline Marks & Paper */}
+      <div className="toolbar-group toolbar-group--grow">
         <select
           aria-label={t.elementSelectLabel}
-          className="tool-select"
+          className="tool-select tool-select--element"
           value={props.activeElement}
           onChange={(e) => props.onChangeElement(e.target.value as ElementKind)}
         >
@@ -267,7 +271,7 @@ export function TopToolbar(props: TopToolbarProps) {
 
         <select
           aria-label={t.templatesLabel}
-          className="tool-select"
+          className="tool-select tool-select--template"
           value={props.activeTemplateId}
           onChange={(e) => props.onApplyTemplate(e.target.value)}
         >
@@ -333,7 +337,7 @@ export function TopToolbar(props: TopToolbarProps) {
 
         <select
           aria-label={t.paperSize}
-          className="tool-select"
+          className="tool-select tool-select--paper"
           value={props.paperSize}
           onChange={(e) => props.onChangePaper(e.target.value as PaperSize)}
         >
@@ -342,126 +346,68 @@ export function TopToolbar(props: TopToolbarProps) {
         </select>
       </div>
 
-      {/* Group 3: View Switcher */}
-      <div className="segmented-control" role="tablist" aria-label={t.viewPaginated}>
-        {(
-          [
-            ["paginated", t.viewPaginated],
-            ["focus", t.viewFocus],
-            ["index_cards", t.viewIndexCards],
-            ["beat_board", t.viewBeatBoard],
-          ] as const
-        ).map(([view, label]) => (
-          <button
-            key={view}
-            type="button"
-            role="tab"
-            aria-selected={props.viewMode === view}
-            className="segmented-btn"
-            onClick={() => props.onChangeView(view)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* Group 4: Utilities, Settings, Theme & Endonym Language Switcher */}
+      {/* Group 3: View Switcher & Writing Utilities */}
       <div className="toolbar-group">
+        <div className="segmented-control" role="tablist" aria-label={t.viewPaginated}>
+          {(
+            [
+              ["paginated", t.viewPaginated],
+              ["focus", t.viewFocus],
+              ["index_cards", t.viewIndexCards],
+              ["beat_board", t.viewBeatBoard],
+            ] as const
+          ).map(([view, label]) => (
+            <button
+              key={view}
+              type="button"
+              role="tab"
+              aria-selected={props.viewMode === view}
+              className="segmented-btn"
+              onClick={() => props.onChangeView(view)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <span className="toolbar-divider" aria-hidden="true" />
+
         <button
           type="button"
-          className="tool-btn"
+          className="tool-btn tool-btn--icon"
           aria-pressed={props.showZwnjDots}
+          aria-label={t.zwnjDots}
+          title={t.zwnjDots}
           onClick={props.onToggleZwnjDots}
         >
-          {t.zwnjDots}
-        </button>
-
-        <button type="button" className="tool-btn" onClick={props.onRunHygiene}>
-          <Sparkles size={15} aria-hidden="true" />
-          <span>{t.runHygiene}</span>
+          <Pilcrow size={14} aria-hidden="true" />
+          <span className="toolbar-btn-label toolbar-btn-label--wide">{t.zwnjDots}</span>
         </button>
 
         <button
           type="button"
-          className="tool-btn"
+          className="tool-btn tool-btn--icon"
+          aria-label={t.runHygiene}
+          title={`${t.runHygiene} (Ctrl+Shift+K)`}
+          onClick={props.onRunHygiene}
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          <span className="toolbar-btn-label toolbar-btn-label--wide">{t.runHygiene}</span>
+        </button>
+
+        <button
+          type="button"
+          className="tool-btn tool-btn--icon"
           aria-pressed={props.analyticsOpen}
           aria-label={t.analytics}
           title={t.analytics}
           onClick={props.onToggleAnalytics}
         >
-          <BarChart3 size={15} aria-hidden="true" />
-          <span>{locale === "fa" ? "آمار" : "Analytics"}</span>
+          <BarChart3 size={14} aria-hidden="true" />
+          <span className="toolbar-btn-label toolbar-btn-label--wide">
+            {locale === "fa" ? "آمار" : "Analytics"}
+          </span>
         </button>
-
-        <button
-          type="button"
-          className="tool-btn"
-          aria-label={t.settingsTitle}
-          title={`${t.settingsTitle} (Ctrl+,)`}
-          onClick={props.onOpenSettings}
-        >
-          <Settings size={15} aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          className="tool-btn"
-          aria-label={theme === "light" ? t.themeDark : t.themeLight}
-          title={theme === "light" ? t.themeDark : t.themeLight}
-          onClick={props.onToggleTheme}
-        >
-          {theme === "light" ? (
-            <Moon size={16} aria-hidden="true" />
-          ) : (
-            <Sun size={16} aria-hidden="true" />
-          )}
-        </button>
-
-        <div className="menu-anchor" data-menu-anchor="lang">
-          <button
-            type="button"
-            className="tool-btn"
-            aria-haspopup="listbox"
-            aria-expanded={langMenuOpen}
-            aria-label={`${t.languageLabel}: ${locale === "fa" ? "فارسی" : "English"}`}
-            onClick={() => setLangMenuOpen((o) => !o)}
-          >
-            <Globe size={15} aria-hidden="true" />
-            <span>{locale === "fa" ? "فارسی" : "English"}</span>
-          </button>
-          {langMenuOpen && (
-            <ul className="dropdown-menu dropdown-menu--end" role="listbox" aria-label={t.languageLabel}>
-              <li role="option" aria-selected={locale === "fa"}>
-                <button
-                  type="button"
-                  className={
-                    locale === "fa" ? "dropdown-item dropdown-item--selected" : "dropdown-item"
-                  }
-                  onClick={() => {
-                    setLangMenuOpen(false);
-                    props.onChangeLocale("fa");
-                  }}
-                >
-                  <span lang="fa">فارسی</span>
-                </button>
-              </li>
-              <li role="option" aria-selected={locale === "en"}>
-                <button
-                  type="button"
-                  className={
-                    locale === "en" ? "dropdown-item dropdown-item--selected" : "dropdown-item"
-                  }
-                  onClick={() => {
-                    setLangMenuOpen(false);
-                    props.onChangeLocale("en");
-                  }}
-                >
-                  <span lang="en">English</span>
-                </button>
-              </li>
-            </ul>
-          )}
-        </div>
       </div>
     </header>
   );

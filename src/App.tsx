@@ -38,14 +38,60 @@ const ShortcutsModal = lazy(() =>
   import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal }))
 );
 
+const UI_PREFS_STORAGE_KEY = "farsi-draft:ui-prefs:v1";
+
+interface UiPreferences {
+  locale: Locale;
+  theme: ThemeMode;
+  showZwnjDots: boolean;
+  autoZwnjEnabled: boolean;
+  normalizeEnabled: boolean;
+  zoomPercent: number;
+}
+
+function loadUiPreferences(): UiPreferences {
+  const defaults: UiPreferences = {
+    locale: "fa",
+    theme: "light",
+    showZwnjDots: false,
+    autoZwnjEnabled: true,
+    normalizeEnabled: true,
+    zoomPercent: 100,
+  };
+  if (typeof window === "undefined") return defaults;
+  try {
+    const raw = window.localStorage.getItem(UI_PREFS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<UiPreferences>;
+    return {
+      locale: parsed.locale === "en" ? "en" : "fa",
+      theme: parsed.theme === "dark" ? "dark" : "light",
+      showZwnjDots: typeof parsed.showZwnjDots === "boolean" ? parsed.showZwnjDots : false,
+      autoZwnjEnabled:
+        typeof parsed.autoZwnjEnabled === "boolean" ? parsed.autoZwnjEnabled : true,
+      normalizeEnabled:
+        typeof parsed.normalizeEnabled === "boolean" ? parsed.normalizeEnabled : true,
+      zoomPercent:
+        typeof parsed.zoomPercent === "number" &&
+        parsed.zoomPercent >= 75 &&
+        parsed.zoomPercent <= 150
+          ? parsed.zoomPercent
+          : 100,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 export function App() {
-  const [locale, setLocale] = useState<Locale>("fa");
-  const [theme, setTheme] = useState<ThemeMode>("light");
+  const [initialPrefs] = useState<UiPreferences>(() => loadUiPreferences());
+  const [locale, setLocale] = useState<Locale>(initialPrefs.locale);
+  const [theme, setTheme] = useState<ThemeMode>(initialPrefs.theme);
   const [viewMode, setViewMode] = useState<ViewMode>("paginated");
-  const [showZwnjDots, setShowZwnjDots] = useState(false);
-  const [autoZwnjEnabled, setAutoZwnjEnabled] = useState(true);
-  const [normalizeEnabled, setNormalizeEnabled] = useState(true);
-  const [zoomPercent, setZoomPercent] = useState(100);
+  const [showZwnjDots, setShowZwnjDots] = useState(initialPrefs.showZwnjDots);
+  const [autoZwnjEnabled, setAutoZwnjEnabled] = useState(initialPrefs.autoZwnjEnabled);
+  const [normalizeEnabled, setNormalizeEnabled] = useState(initialPrefs.normalizeEnabled);
+  const [zoomPercent, setZoomPercent] = useState(initialPrefs.zoomPercent);
   const [navigatorOpen, setNavigatorOpen] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 840 : true
   );
@@ -131,6 +177,22 @@ export function App() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
+  useEffect(() => {
+    try {
+      const prefs: UiPreferences = {
+        locale,
+        theme,
+        showZwnjDots,
+        autoZwnjEnabled,
+        normalizeEnabled,
+        zoomPercent,
+      };
+      window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
+  }, [locale, theme, showZwnjDots, autoZwnjEnabled, normalizeEnabled, zoomPercent]);
+
   // Phase 6 global shortcuts (Find, Settings, Shortcuts, Quick PDF, Hygiene, Views, Zoom)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -173,10 +235,10 @@ export function App() {
         setZoomPercent(100);
       } else if (mod && (e.key === "+" || e.key === "=")) {
         e.preventDefault();
-        setZoomPercent((z) => Math.min(125, z + 15));
+        setZoomPercent((z) => Math.min(150, z + 15));
       } else if (mod && e.key === "-") {
         e.preventDefault();
-        setZoomPercent((z) => Math.max(85, z - 15));
+        setZoomPercent((z) => Math.max(75, z - 15));
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -453,6 +515,8 @@ export function App() {
         locale={locale}
         dir={dir}
         activeElement={activeElement}
+        activeTemplate={activeTemplate}
+        zoomPercent={zoomPercent}
         totalPages={pagination.total_pages}
         analytics={analytics}
         saveStatus={saveStatus}
@@ -461,6 +525,8 @@ export function App() {
           setAnalyticsOpen(true);
           void refreshAnalytics();
         }}
+        onOpenSettings={() => openSettings("styles")}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
       {analyticsOpen && (
@@ -496,6 +562,7 @@ export function App() {
           <ExportModal
             open={exportOpen}
             doc={doc}
+            activeTemplate={activeTemplate}
             locale={locale}
             dir={dir}
             onSyncWatermark={handleSyncWatermark}

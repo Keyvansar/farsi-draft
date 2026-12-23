@@ -950,6 +950,11 @@ class BrowserSession {
       if (meta.custom_template !== undefined) {
         this.doc.custom_template = structuredClone(meta.custom_template);
       }
+      if (meta.paper_size !== undefined && this.doc.custom_template) {
+        this.doc.custom_template.paper_size = meta.paper_size;
+        this.doc.custom_template.page_width_mm = meta.paper_size === "a4" ? 210.0 : 215.9;
+        this.doc.custom_template.page_height_mm = meta.paper_size === "a4" ? 297.0 : 279.4;
+      }
     }
     this.dirty = true;
     const allTemplates = this.listTemplates();

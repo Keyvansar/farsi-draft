@@ -977,8 +977,22 @@ fn detect_text_direction(text: &str, fallback: ScriptDirection) -> ScriptDirecti
 
 impl ScriptDocument {
     pub fn effective_template(&self) -> TemplateDefinition {
+        let apply_paper = |mut tpl: TemplateDefinition| -> TemplateDefinition {
+            if tpl.paper_size != self.paper_size {
+                tpl.paper_size = self.paper_size;
+                tpl.page_width_mm = match self.paper_size {
+                    PaperSize::A4 => 210.0,
+                    PaperSize::Letter => 215.9,
+                };
+                tpl.page_height_mm = match self.paper_size {
+                    PaperSize::A4 => 297.0,
+                    PaperSize::Letter => 279.4,
+                };
+            }
+            tpl
+        };
         if let Some(ref custom) = self.custom_template {
-            return custom.clone();
+            return apply_paper(custom.clone());
         }
         if let Some(tpl) = TemplateDefinition::builtin_by_id(&self.template_id) {
             if self.template_id == "final_draft_rtl_block" && self.paper_size != tpl.paper_size {
@@ -993,7 +1007,7 @@ impl ScriptDocument {
                     font_family_name(&self.font_preset),
                 );
             }
-            return tpl;
+            return apply_paper(tpl);
         }
         let font = font_family_name(&self.font_preset);
         match self.layout_style {

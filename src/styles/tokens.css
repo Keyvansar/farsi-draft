@@ -31,9 +31,25 @@
 @font-face {
   font-family: "Vazirmatn";
   font-style: normal;
-  font-weight: 100 900;
+  font-weight: 400;
   font-display: swap;
-  src: url("../../assets/fonts/woff2/Vazirmatn-Variable.woff2") format("woff2-variations");
+  src: url("../../assets/fonts/woff2/Vazirmatn-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Vazirmatn";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../../assets/fonts/woff2/Vazirmatn-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Vazirmatn";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../../assets/fonts/woff2/Vazirmatn-Bold.woff2") format("woff2");
 }
 
 @font-face {
@@ -73,6 +89,7 @@
 
   /* Semantic borders & primary action */
   --color-border-subtle: light-dark(oklch(0.75 0.014 65), oklch(0.46 0.010 65));
+  --color-border-default: light-dark(oklch(0.70 0.014 65), oklch(0.50 0.010 65));
   --color-border-focus: light-dark(oklch(0.45 0.16 18), oklch(0.74 0.13 18));
   --color-action-primary-bg: light-dark(oklch(0.45 0.16 18), oklch(0.74 0.13 18));
   --color-action-primary-fg: light-dark(oklch(0.99 0.004 18), oklch(0.15 0.016 18));

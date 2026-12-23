@@ -7,6 +7,7 @@ import type {
   ImportFormat,
   ProjectStateDto,
   ScriptDocument,
+  TemplateDefinition,
 } from "../ipc/types";
 import { MESSAGES, type Locale } from "../i18n/messages";
 import { StudioDialog } from "./StudioDialog";
@@ -14,6 +15,7 @@ import { StudioDialog } from "./StudioDialog";
 export interface ExportModalProps {
   open: boolean;
   doc: ScriptDocument;
+  activeTemplate?: TemplateDefinition;
   locale: Locale;
   dir: "rtl" | "ltr";
   onSyncWatermark: (watermark: string | null) => Promise<void>;
@@ -40,6 +42,7 @@ const IMPORT_FORMATS: readonly { id: ImportFormat; ext: string; label: string }[
 export function ExportModal({
   open,
   doc,
+  activeTemplate,
   locale,
   dir,
   onSyncWatermark,
@@ -137,9 +140,18 @@ export function ExportModal({
     }
   };
 
-  const activeFontLabel = doc.font_preset === "parastoo" ? t.fontParastoo : t.fontVazirmatn;
-  const activeLayoutLabel =
-    doc.layout_style === "iranian_classic_inline" ? t.layoutClassic : t.layoutModern;
+  const activeFontLabel = activeTemplate
+    ? activeTemplate.default_font_family
+    : doc.font_preset === "parastoo"
+    ? t.fontParastoo
+    : t.fontVazirmatn;
+  const activeLayoutLabel = activeTemplate
+    ? locale === "fa"
+      ? activeTemplate.name_fa
+      : activeTemplate.name_en
+    : doc.layout_style === "iranian_classic_inline"
+    ? t.layoutClassic
+    : t.layoutModern;
 
   return (
     <StudioDialog

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check } from "lucide-react";
+import { Check, Globe, Moon, Settings, Sun } from "lucide-react";
 import type {
   BlockDirection,
   ElementKind,
@@ -121,8 +121,9 @@ export function TopMenuBar(props: TopMenuBarProps) {
   const elLabels = ELEMENT_LABELS[locale];
 
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [focusedTopIdx, setFocusedTopIdx] = useState(0);
-  const rootRef = useRef<HTMLElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const menuListRef = useRef<HTMLDivElement | null>(null);
 
@@ -451,7 +452,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
             kind: "item",
             id: "mark-highlight",
             label: t.highlight,
-            shortcut: "Ctrl+Shift+H",
+            shortcut: "Ctrl+Shift+M",
             onSelect: () => props.onToggleMark("highlight"),
           },
           {
@@ -634,16 +635,18 @@ export function TopMenuBar(props: TopMenuBarProps) {
   );
 
   useEffect(() => {
-    if (!openMenu) return;
+    if (!openMenu && !langMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
+        setLangMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        const currentIdx = menus.findIndex((m) => m.id === openMenu);
+        const currentIdx = openMenu ? menus.findIndex((m) => m.id === openMenu) : -1;
         setOpenMenu(null);
+        setLangMenuOpen(false);
         if (currentIdx >= 0) triggerRefs.current[currentIdx]?.focus();
       }
     };
@@ -653,7 +656,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [openMenu, menus]);
+  }, [openMenu, langMenuOpen, menus]);
 
   const focusFirstMenuItem = () => {
     window.requestAnimationFrame(() => {
@@ -730,84 +733,167 @@ export function TopMenuBar(props: TopMenuBarProps) {
   };
 
   return (
-    <nav
-      ref={rootRef}
-      className="top-menu-bar"
-      role="menubar"
-      aria-label={t.menuBarLabel}
-      dir={dir}
-      lang={locale}
-    >
-      {menus.map((menu, idx) => {
-        const isOpen = openMenu === menu.id;
-        return (
-          <div key={menu.id} className="menu-bar-item">
-            <button
-              ref={(el) => {
-                triggerRefs.current[idx] = el;
-              }}
-              type="button"
-              role="menuitem"
-              aria-haspopup="menu"
-              aria-expanded={isOpen}
-              tabIndex={focusedTopIdx === idx ? 0 : -1}
-              className={isOpen ? "menu-trigger menu-trigger--open" : "menu-trigger"}
-              onClick={() => {
-                setFocusedTopIdx(idx);
-                setOpenMenu((prev) => (prev === menu.id ? null : menu.id));
-              }}
-              onMouseEnter={() => {
-                if (openMenu !== null && openMenu !== menu.id) {
-                  setFocusedTopIdx(idx);
-                  setOpenMenu(menu.id);
-                }
-              }}
-              onKeyDown={(e) => handleTriggerKeyDown(e, idx)}
-            >
-              {menu.label}
-            </button>
+    <div ref={rootRef} className="top-menu-bar" dir={dir} lang={locale}>
+      <div className="menu-bar-menus">
+        <span className="brand-mark">{t.appName}</span>
+        <span className="toolbar-divider" aria-hidden="true" />
+        <nav
+          className="menu-bar-menus"
+          role="menubar"
+          aria-label={t.menuBarLabel}
+        >
+          {menus.map((menu, idx) => {
+            const isOpen = openMenu === menu.id;
+            return (
+              <div key={menu.id} className="menu-bar-item">
+                <button
+                  ref={(el) => {
+                    triggerRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={isOpen}
+                  tabIndex={focusedTopIdx === idx ? 0 : -1}
+                  className={isOpen ? "menu-trigger menu-trigger--open" : "menu-trigger"}
+                  onClick={() => {
+                    setFocusedTopIdx(idx);
+                    setLangMenuOpen(false);
+                    setOpenMenu((prev) => (prev === menu.id ? null : menu.id));
+                  }}
+                  onMouseEnter={() => {
+                    if (openMenu !== null && openMenu !== menu.id) {
+                      setFocusedTopIdx(idx);
+                      setOpenMenu(menu.id);
+                    }
+                  }}
+                  onKeyDown={(e) => handleTriggerKeyDown(e, idx)}
+                >
+                  {menu.label}
+                </button>
 
-            {isOpen && (
-              <div
-                ref={menuListRef}
-                role="menu"
-                aria-label={menu.label}
-                className="menu-dropdown"
-                onKeyDown={(e) => handleDropdownKeyDown(e, idx)}
-              >
-                {menu.entries.map((entry) => {
-                  if (entry.kind === "separator") {
-                    return <div key={entry.id} role="separator" className="menu-separator" />;
-                  }
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      role="menuitem"
-                      tabIndex={-1}
-                      className="menu-dropdown-item"
-                      onClick={() => {
-                        setOpenMenu(null);
-                        entry.onSelect();
-                      }}
-                    >
-                      <span className="menu-item-check" aria-hidden="true">
-                        {entry.checked ? <Check size={14} /> : null}
-                      </span>
-                      <span className="menu-item-label">{entry.label}</span>
-                      {entry.shortcut && (
-                        <kbd dir="ltr" className="menu-shortcut">
-                          {entry.shortcut}
-                        </kbd>
-                      )}
-                    </button>
-                  );
-                })}
+                {isOpen && (
+                  <div
+                    ref={menuListRef}
+                    role="menu"
+                    aria-label={menu.label}
+                    className="menu-dropdown"
+                    onKeyDown={(e) => handleDropdownKeyDown(e, idx)}
+                  >
+                    {menu.entries.map((entry) => {
+                      if (entry.kind === "separator") {
+                        return <div key={entry.id} role="separator" className="menu-separator" />;
+                      }
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          role="menuitem"
+                          tabIndex={-1}
+                          className="menu-dropdown-item"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            entry.onSelect();
+                          }}
+                        >
+                          <span className="menu-item-check" aria-hidden="true">
+                            {entry.checked ? <Check size={14} /> : null}
+                          </span>
+                          <span className="menu-item-label">{entry.label}</span>
+                          {entry.shortcut && (
+                            <kbd dir="ltr" className="menu-shortcut">
+                              {entry.shortcut}
+                            </kbd>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        );
-      })}
-    </nav>
+            );
+          })}
+        </nav>
+      </div>
+
+      <div className="menu-bar-utilities">
+        <button
+          type="button"
+          className="tool-btn tool-btn--icon"
+          aria-label={t.settingsTitle}
+          title={`${t.settingsTitle} (Ctrl+,)`}
+          onClick={() => props.onOpenSettings("styles")}
+        >
+          <Settings size={14} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          className="tool-btn tool-btn--icon"
+          aria-label={props.theme === "light" ? t.themeDark : t.themeLight}
+          title={props.theme === "light" ? t.themeDark : t.themeLight}
+          onClick={props.onToggleTheme}
+        >
+          {props.theme === "light" ? (
+            <Moon size={14} aria-hidden="true" />
+          ) : (
+            <Sun size={14} aria-hidden="true" />
+          )}
+        </button>
+
+        <div className="menu-anchor" data-menu-anchor="lang">
+          <button
+            type="button"
+            className="tool-btn"
+            aria-haspopup="listbox"
+            aria-expanded={langMenuOpen}
+            aria-label={`${t.languageLabel}: ${locale === "fa" ? "فارسی" : "English"}`}
+            onClick={() => {
+              setOpenMenu(null);
+              setLangMenuOpen((o) => !o);
+            }}
+          >
+            <Globe size={14} aria-hidden="true" />
+            <span>{locale === "fa" ? "فارسی" : "English"}</span>
+          </button>
+          {langMenuOpen && (
+            <ul
+              className="dropdown-menu dropdown-menu--end"
+              role="listbox"
+              aria-label={t.languageLabel}
+            >
+              <li role="option" aria-selected={locale === "fa"}>
+                <button
+                  type="button"
+                  className={
+                    locale === "fa" ? "dropdown-item dropdown-item--selected" : "dropdown-item"
+                  }
+                  onClick={() => {
+                    setLangMenuOpen(false);
+                    props.onChangeLocale("fa");
+                  }}
+                >
+                  <span lang="fa">فارسی</span>
+                </button>
+              </li>
+              <li role="option" aria-selected={locale === "en"}>
+                <button
+                  type="button"
+                  className={
+                    locale === "en" ? "dropdown-item dropdown-item--selected" : "dropdown-item"
+                  }
+                  onClick={() => {
+                    setLangMenuOpen(false);
+                    props.onChangeLocale("en");
+                  }}
+                >
+                  <span lang="en">English</span>
+                </button>
+              </li>
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

@@ -327,6 +327,9 @@ export interface Messages {
   spaceAfter: string;
   lineHeight: string;
   keepWithNext: string;
+  mutedStyle: string;
+  defaultFontFamily: string;
+  defaultLatinFontFamily: string;
   paperSize: string;
   margins: string;
   marginTop: string;
@@ -655,6 +658,9 @@ export const MESSAGES: Record<Locale, Messages> = {
     spaceAfter: "فاصله پس از بند (pt)",
     lineHeight: "فاصله خطوط",
     keepWithNext: "نگه‌داشتن با بند بعدی",
+    mutedStyle: "رنگ کم‌رنگ (ثانویه)",
+    defaultFontFamily: "فونت پیش‌فرض فارسی قالب",
+    defaultLatinFontFamily: "فونت پیش‌فرض لاتین قالب",
     paperSize: "اندازه کاغذ",
     margins: "حاشیه‌های صفحه",
     marginTop: "حاشیه بالا",
@@ -984,6 +990,9 @@ export const MESSAGES: Record<Locale, Messages> = {
     spaceAfter: "Space After (pt)",
     lineHeight: "Line Height",
     keepWithNext: "Keep with Next",
+    mutedStyle: "Muted / secondary ink",
+    defaultFontFamily: "Template default Persian font",
+    defaultLatinFontFamily: "Template default Latin font",
     paperSize: "Paper Size",
     margins: "Page Margins",
     marginTop: "Top Margin",

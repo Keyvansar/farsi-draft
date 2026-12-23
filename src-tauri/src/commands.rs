@@ -324,6 +324,17 @@ impl ProjectSession {
             }
             if let Some(paper_size) = patch.paper_size {
                 self.document.paper_size = paper_size;
+                if let Some(ref mut custom) = self.document.custom_template {
+                    custom.paper_size = paper_size;
+                    custom.page_width_mm = match paper_size {
+                        PaperSize::A4 => 210.0,
+                        PaperSize::Letter => 215.9,
+                    };
+                    custom.page_height_mm = match paper_size {
+                        PaperSize::A4 => 297.0,
+                        PaperSize::Letter => 279.4,
+                    };
+                }
             }
             if let Some(title_page) = patch.title_page {
                 self.document.title_page = title_page;

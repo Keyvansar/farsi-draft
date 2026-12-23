@@ -1,4 +1,4 @@
-import type { ElementKind, ScriptAnalytics } from "../ipc/types";
+import type { ElementKind, ScriptAnalytics, TemplateDefinition } from "../ipc/types";
 import type { Locale } from "../i18n/messages";
 import { ELEMENT_LABELS, formatNumber, MESSAGES } from "../i18n/messages";
 
@@ -8,22 +8,30 @@ export interface StatusBarProps {
   locale: Locale;
   dir: "rtl" | "ltr";
   activeElement: ElementKind;
+  activeTemplate?: TemplateDefinition;
+  zoomPercent?: number;
   totalPages: number;
   analytics: ScriptAnalytics | null;
   saveStatus: SaveStatus;
   toastMessage: string | null;
   onOpenAnalytics?: () => void;
+  onOpenSettings?: () => void;
+  onOpenShortcuts?: () => void;
 }
 
 export function StatusBar({
   locale,
   dir,
   activeElement,
+  activeTemplate,
+  zoomPercent = 100,
   totalPages,
   analytics,
   saveStatus,
   toastMessage,
   onOpenAnalytics,
+  onOpenSettings,
+  onOpenShortcuts,
 }: StatusBarProps) {
   const t = MESSAGES[locale];
   const durationText = analytics
@@ -40,13 +48,39 @@ export function StatusBar({
       : `${formatNumber(totalPages, locale)} ${totalPages === 1 ? "page" : "pages"}`
     : t.pageLabel(totalPages);
 
+  const templateName = activeTemplate
+    ? locale === "fa"
+      ? activeTemplate.name_fa
+      : activeTemplate.name_en
+    : null;
+
   return (
     <footer className="status-bar" dir={dir} lang={locale}>
       <div className="status-group">
         <span className="status-accent">{ELEMENT_LABELS[locale][activeElement]}</span>
-        <span dir="ltr" className="kbd-hint">
-          Tab / Shift+Tab / Enter / Shift+Space / Ctrl+B·I·U / Ctrl+D / Ctrl+F / Ctrl+\ / Ctrl+,
+        {templateName && (
+          <button
+            type="button"
+            className="status-template-pill"
+            title={t.settingsTitle}
+            onClick={onOpenSettings}
+          >
+            {templateName}
+          </button>
+        )}
+        <span dir="ltr" className="kbd-hint status-kbd-compact">
+          Tab · Enter · Shift+Space
         </span>
+        {onOpenShortcuts && (
+          <button
+            type="button"
+            className="status-metric-btn"
+            title={`${t.shortcutsTitle} (F1)`}
+            onClick={onOpenShortcuts}
+          >
+            <span dir="ltr">F1</span>
+          </button>
+        )}
       </div>
 
       <div className="status-group">
@@ -55,6 +89,7 @@ export function StatusBar({
             {toastMessage}
           </span>
         )}
+        <span className="status-kbd-compact">{formatNumber(zoomPercent, locale)}%</span>
         {onOpenAnalytics ? (
           <button
             type="button"
