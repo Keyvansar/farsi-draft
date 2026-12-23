@@ -1,0 +1,496 @@
+//! Deterministic WYSIWYG <-> Typst pagination engine consuming shared `LayoutPreset` geometry.
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{ElementKind, LayoutPreset, ScriptBlock, ScriptDocument};
+use crate::smart_type::strip_character_extension;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenderedPageItem {
+    pub block_id: String,
+    pub kind: ElementKind,
+    pub text: String,
+    pub line_start: usize,
+    pub line_count: usize,
+    pub is_continuation_header: bool,
+    pub is_more_marker: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageSlice {
+    pub page_number: usize, // 1-based
+    pub items: Vec<RenderedPageItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockPageSpan {
+    pub block_id: String,
+    pub start_page: usize,
+    pub end_page: usize,
+    pub start_line: usize,
+    pub line_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaginationMap {
+    pub pages: Vec<PageSlice>,
+    pub total_pages: usize,
+    pub block_locations: Vec<BlockPageSpan>,
+}
+
+fn avg_char_width_mm(font_preset: &str) -> f32 {
+    if font_preset.eq_ignore_ascii_case("parastoo") {
+        2.10
+    } else {
+        2.25
+    }
+}
+
+fn column_width_mm(preset: &LayoutPreset, kind: ElementKind) -> f32 {
+    match kind {
+        ElementKind::ActHeading | ElementKind::SceneHeading | ElementKind::Shot => {
+            preset.scene_heading.width_mm
+        }
+        ElementKind::Action => preset.action.width_mm,
+        ElementKind::Character => preset.character.width_mm,
+        ElementKind::Parenthetical => preset.parenthetical.width_mm,
+        ElementKind::Dialogue => preset.dialogue.width_mm,
+        ElementKind::StageDirection => preset.stage_direction.width_mm,
+        ElementKind::Transition => preset.transition.width_mm,
+        ElementKind::DualDialogue => (preset.printable_width_mm - 6.0) / 2.0,
+    }
+}
+
+fn wrap_lines(text: &str, max_chars_per_line: usize) -> Vec<String> {
+    let cap = max_chars_per_line.max(8);
+    let mut lines = Vec::new();
+    for para in text.split('\n') {
+        let trimmed = para.trim();
+        if trimmed.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let mut current = String::new();
+        let mut current_len = 0usize;
+        for word in trimmed.split_whitespace() {
+            let w_len = word.chars().count();
+            if current.is_empty() {
+                current.push_str(word);
+                current_len = w_len;
+            } else if current_len + 1 + w_len <= cap {
+                current.push(' ');
+                current.push_str(word);
+                current_len += 1 + w_len;
+            } else {
+                lines.push(current);
+                current = word.to_string();
+                current_len = w_len;
+            }
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+fn estimate_block_lines(block: &ScriptBlock, preset: &LayoutPreset, char_w: f32) -> Vec<String> {
+    if block.kind == ElementKind::DualDialogue {
+        let (left_h, right_h) = if let Some(ref cols) = block.dual_columns {
+            let lh: usize = cols
+                .0
+                .iter()
+                .map(|b| estimate_block_lines(b, preset, char_w).len())
+                .sum();
+            let rh: usize = cols
+                .1
+                .iter()
+                .map(|b| estimate_block_lines(b, preset, char_w).len())
+                .sum();
+            (lh, rh)
+        } else {
+            (1, 1)
+        };
+        let height = left_h.max(right_h).max(1);
+        return vec![String::new(); height];
+    }
+    let width_mm = column_width_mm(preset, block.kind);
+    let max_chars = (width_mm / char_w).floor().max(8.0) as usize;
+    wrap_lines(&block.text, max_chars)
+}
+
+fn new_page(page_number: usize) -> PageSlice {
+    PageSlice {
+        page_number,
+        items: Vec::new(),
+    }
+}
+
+fn push_item(pages: &mut Vec<PageSlice>, item: RenderedPageItem) {
+    if let Some(page) = pages.last_mut() {
+        page.items.push(item);
+    } else {
+        let mut page = new_page(1);
+        page.items.push(item);
+        pages.push(page);
+    }
+}
+
+pub fn paginate_document(doc: &ScriptDocument) -> PaginationMap {
+    let preset = LayoutPreset::for_layout(doc.layout_style, doc.paper_size);
+    let char_w = avg_char_width_mm(&doc.font_preset);
+    let lpp = preset.lines_per_page.max(6);
+    let keep_min = preset.keep_with_next_min_lines.max(1);
+
+    let mut pages = vec![new_page(1)];
+    let mut block_locations = Vec::new();
+    let mut cur_line: usize = 0;
+    let mut current_speaker: Option<String> = None;
+
+    let wrapped: Vec<Vec<String>> = doc
+        .blocks
+        .iter()
+        .map(|b| estimate_block_lines(b, &preset, char_w))
+        .collect();
+
+    let mut i = 0;
+    while i < doc.blocks.len() {
+        let block = &doc.blocks[i];
+        let lines = &wrapped[i];
+        let count = lines.len().max(1);
+
+        if block.kind == ElementKind::Character {
+            current_speaker = Some(strip_character_extension(&block.text));
+        } else if matches!(
+            block.kind,
+            ElementKind::SceneHeading | ElementKind::ActHeading | ElementKind::Transition
+        ) {
+            current_speaker = None;
+        }
+
+        // Keep-with-next rules (never orphan headings or character+parenthetical cues).
+        let remaining = lpp.saturating_sub(cur_line);
+        let needs_break = match block.kind {
+            ElementKind::SceneHeading | ElementKind::ActHeading => {
+                let needed = count + keep_min;
+                cur_line > 0 && remaining < needed
+            }
+            ElementKind::Character => {
+                let mut group_lines = count;
+                let mut j = i + 1;
+                if j < doc.blocks.len() && doc.blocks[j].kind == ElementKind::Parenthetical {
+                    group_lines += wrapped[j].len().max(1);
+                    j += 1;
+                }
+                let follow = if j < doc.blocks.len() && doc.blocks[j].kind == ElementKind::Dialogue {
+                    wrapped[j].len().min(keep_min)
+                } else {
+                    0
+                };
+                cur_line > 0 && remaining < group_lines + follow
+            }
+            ElementKind::Parenthetical => {
+                let follow = if i + 1 < doc.blocks.len()
+                    && doc.blocks[i + 1].kind == ElementKind::Dialogue
+                {
+                    wrapped[i + 1].len().min(keep_min)
+                } else {
+                    0
+                };
+                cur_line > 0 && remaining < count + follow
+            }
+            _ => false,
+        };
+
+        if needs_break {
+            pages.push(new_page(pages.len() + 1));
+            cur_line = 0;
+        }
+
+        // Multi-page Dialogue splitting with (ادامه دارد) and {speaker} (ادامه).
+        if block.kind == ElementKind::Dialogue && count > lpp.saturating_sub(cur_line) {
+            let start_page = pages.len();
+            let start_line = cur_line;
+            let mut cursor = 0usize;
+            let speaker_label = current_speaker
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "شخصیت".to_string());
+
+            while cursor < lines.len() {
+                let avail = lpp.saturating_sub(cur_line);
+                let left = lines.len() - cursor;
+
+                if cursor > 0 && cur_line == 0 {
+                    let cont_text = format!("{speaker_label} (ادامه)");
+                    push_item(
+                        &mut pages,
+                        RenderedPageItem {
+                            block_id: block.id.clone(),
+                            kind: ElementKind::Character,
+                            text: cont_text,
+                            line_start: cur_line,
+                            line_count: 1,
+                            is_continuation_header: true,
+                            is_more_marker: false,
+                        },
+                    );
+                    cur_line += 1;
+                }
+
+                let avail_after_header = lpp.saturating_sub(cur_line);
+                if left <= avail_after_header {
+                    let chunk = lines[cursor..].join("\n");
+                    push_item(
+                        &mut pages,
+                        RenderedPageItem {
+                            block_id: block.id.clone(),
+                            kind: ElementKind::Dialogue,
+                            text: chunk,
+                            line_start: cur_line,
+                            line_count: left,
+                            is_continuation_header: false,
+                            is_more_marker: false,
+                        },
+                    );
+                    cur_line += left;
+                    break;
+                }
+
+                // Need >= 2 dialogue lines + 1 (ادامه دارد) line to split cleanly on this page.
+                if avail_after_header < 3 && avail > 0 && cursor == 0 {
+                    pages.push(new_page(pages.len() + 1));
+                    cur_line = 0;
+                    continue;
+                }
+
+                let take = avail_after_header.saturating_sub(1).max(1).min(left);
+                let chunk = lines[cursor..cursor + take].join("\n");
+                push_item(
+                    &mut pages,
+                    RenderedPageItem {
+                        block_id: block.id.clone(),
+                        kind: ElementKind::Dialogue,
+                        text: chunk,
+                        line_start: cur_line,
+                        line_count: take,
+                        is_continuation_header: false,
+                        is_more_marker: false,
+                    },
+                );
+                cur_line += take;
+                cursor += take;
+
+                if cursor < lines.len() {
+                    push_item(
+                        &mut pages,
+                        RenderedPageItem {
+                            block_id: block.id.clone(),
+                            kind: ElementKind::Dialogue,
+                            text: "(ادامه دارد)".to_string(),
+                            line_start: cur_line,
+                            line_count: 1,
+                            is_continuation_header: false,
+                            is_more_marker: true,
+                        },
+                    );
+                    pages.push(new_page(pages.len() + 1));
+                    cur_line = 0;
+                }
+            }
+
+            block_locations.push(BlockPageSpan {
+                block_id: block.id.clone(),
+                start_page,
+                end_page: pages.len(),
+                start_line,
+                line_count: count,
+            });
+            i += 1;
+            continue;
+        }
+
+        // Standard single-item placement (overflows to next page if needed).
+        if cur_line > 0 && cur_line + count > lpp {
+            pages.push(new_page(pages.len() + 1));
+            cur_line = 0;
+        }
+
+        let start_page = pages.len();
+        let start_line = cur_line;
+        push_item(
+            &mut pages,
+            RenderedPageItem {
+                block_id: block.id.clone(),
+                kind: block.kind,
+                text: if block.kind == ElementKind::DualDialogue {
+                    lines.join("")
+                } else {
+                    block.text.clone()
+                },
+                line_start: start_line,
+                line_count: count,
+                is_continuation_header: false,
+                is_more_marker: false,
+            },
+        );
+        cur_line += count;
+
+        block_locations.push(BlockPageSpan {
+            block_id: block.id.clone(),
+            start_page,
+            end_page: pages.len(),
+            start_line,
+            line_count: count,
+        });
+        i += 1;
+    }
+
+    let total_pages = pages.len();
+    PaginationMap {
+        pages,
+        total_pages,
+        block_locations,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ElementKind, LayoutStyle, PaperSize, ScriptBlock, ScriptMode, TitlePage};
+
+    fn blk(id: &str, kind: ElementKind, text: &str) -> ScriptBlock {
+        ScriptBlock {
+            id: id.into(),
+            kind,
+            text: text.into(),
+            scene_number: None,
+            synopsis: None,
+            color_tag: None,
+            dual_columns: None,
+        }
+    }
+
+    fn make_doc(style: LayoutStyle, blocks: Vec<ScriptBlock>) -> ScriptDocument {
+        ScriptDocument {
+            id: "d".into(),
+            mode: ScriptMode::Screenplay,
+            layout_style: style,
+            font_preset: "vazirmatn".into(),
+            paper_size: PaperSize::A4,
+            watermark_text: None,
+            title_page: TitlePage {
+                title: "تست".into(),
+                subtitle: None,
+                author: "سارا".into(),
+                adaptor_or_translator: None,
+                contact: None,
+                draft_date: None,
+                copyright_note: None,
+            },
+            blocks,
+            beats: vec![],
+            custom_smart_type: vec![],
+        }
+    }
+
+    #[test]
+    fn empty_and_single_page_documents() {
+        let empty = paginate_document(&make_doc(LayoutStyle::FinalDraftRtlBlock, vec![]));
+        assert_eq!(empty.total_pages, 1);
+        assert!(empty.pages[0].items.is_empty());
+
+        let single = paginate_document(&make_doc(
+            LayoutStyle::FinalDraftRtlBlock,
+            vec![
+                blk("s1", ElementKind::SceneHeading, "داخلی. اتاق - روز"),
+                blk("a1", ElementKind::Action, "سارا پنجره را باز می‌کند."),
+            ],
+        ));
+        assert_eq!(single.total_pages, 1);
+        assert_eq!(single.block_locations.len(), 2);
+    }
+
+    #[test]
+    fn scene_heading_orphan_pushes_to_next_page() {
+        let filler = "کلمه ".repeat(30);
+        let mut blocks = Vec::new();
+        for i in 0..10 {
+            blocks.push(blk(&format!("a{i}"), ElementKind::Action, &filler));
+        }
+        blocks.push(blk("s2", ElementKind::SceneHeading, "داخلی. سالن - شب"));
+        blocks.push(blk("a_after", ElementKind::Action, "چراغ روشن می‌شود."));
+
+        let map = paginate_document(&make_doc(LayoutStyle::FinalDraftRtlBlock, blocks));
+        let s2_loc = map.block_locations.iter().find(|b| b.block_id == "s2").unwrap();
+        assert_eq!(s2_loc.start_page, 2);
+    }
+
+    #[test]
+    fn character_and_parenthetical_push_together_with_dialogue() {
+        let mut blocks = Vec::new();
+        let line = "واژه ".repeat(11);
+        for i in 0..14 {
+            blocks.push(blk(&format!("f{i}"), ElementKind::Action, &line));
+        }
+        blocks.push(blk("c1", ElementKind::Character, "سارا"));
+        blocks.push(blk("p1", ElementKind::Parenthetical, "(با تردید)"));
+        blocks.push(blk("d1", ElementKind::Dialogue, &"سلام خوبی چخبر امروز هوا خوب است ".repeat(4)));
+
+        let map = paginate_document(&make_doc(LayoutStyle::FinalDraftRtlBlock, blocks));
+        let c1_loc = map.block_locations.iter().find(|b| b.block_id == "c1").unwrap();
+        let p1_loc = map.block_locations.iter().find(|b| b.block_id == "p1").unwrap();
+        assert_eq!(c1_loc.start_page, p1_loc.start_page);
+        if c1_loc.start_page == 1 {
+            assert!(map.pages[0].items.iter().any(|i| i.block_id == "d1" && i.line_count >= 2));
+        } else {
+            assert_eq!(c1_loc.start_page, 2);
+        }
+    }
+
+    #[test]
+    fn long_dialogue_splits_with_more_and_continued_markers() {
+        let long_dialogue = "من امروز صبح خیلی زود از خواب بیدار شدم و به سمت کافه نادری رفتم تا تو را ببینم. ".repeat(28);
+        let doc = make_doc(
+            LayoutStyle::FinalDraftRtlBlock,
+            vec![
+                blk("s1", ElementKind::SceneHeading, "داخلی. کافه نادری - شب"),
+                blk("c1", ElementKind::Character, "سارا (صدای خارج از صحنه)"),
+                blk("d1", ElementKind::Dialogue, &long_dialogue),
+            ],
+        );
+        let map = paginate_document(&doc);
+        assert!(map.total_pages >= 2, "expected multi-page split");
+        assert!(
+            map.pages[0].items.iter().any(|i| i.is_more_marker && i.text == "(ادامه دارد)"),
+            "expected (ادامه دارد) at bottom of page 1"
+        );
+        assert!(
+            map.pages[1]
+                .items
+                .iter()
+                .any(|i| i.is_continuation_header && i.text == "سارا (ادامه)"),
+            "expected سارا (ادامه) at top of page 2"
+        );
+    }
+
+    #[test]
+    fn layout_preset_widths_affect_dialogue_line_count() {
+        let dialogue = "امروز هوا خیلی خوب است و ما تصمیم گرفتیم برای قدم زدن به پارک برویم تا کمی صحبت کنیم. ".repeat(12);
+        let blocks = vec![
+            blk("c1", ElementKind::Character, "رضا"),
+            blk("d1", ElementKind::Dialogue, &dialogue),
+        ];
+        let modern = paginate_document(&make_doc(LayoutStyle::FinalDraftRtlBlock, blocks.clone()));
+        let classic = paginate_document(&make_doc(LayoutStyle::IranianClassicInline, blocks));
+        let modern_lines = modern.block_locations.iter().find(|b| b.block_id == "d1").unwrap().line_count;
+        let classic_lines = classic.block_locations.iter().find(|b| b.block_id == "d1").unwrap().line_count;
+        assert!(
+            classic_lines < modern_lines,
+            "expected classic ({classic_lines}) < modern ({modern_lines})"
+        );
+    }
+}

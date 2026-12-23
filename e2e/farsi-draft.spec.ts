@@ -1,0 +1,381 @@
+import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+
+const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.clear();
+  });
+  await page.goto("/");
+  await expect(page.locator(".script-prosemirror")).toBeVisible();
+});
+
+test("RTL/LTR, light/dark themes, reduced motion & axe WCAG 2.2 AA", async ({ page }) => {
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("dir", "rtl");
+  await expect(html).toHaveAttribute("lang", "fa");
+
+  const faLight = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(faLight.violations, JSON.stringify(faLight.violations, null, 2)).toEqual([]);
+
+  // Toggle dark theme
+  await page.getByRole("button", { name: "تاریک" }).click();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  const faDark = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(faDark.violations, JSON.stringify(faDark.violations, null, 2)).toEqual([]);
+
+  // Switch to English (LTR)
+  await page.getByRole("button", { name: /زبان رابط کاربری/ }).click();
+  await page.getByRole("button", { name: "English" }).click();
+  await expect(html).toHaveAttribute("dir", "ltr");
+  await expect(html).toHaveAttribute("lang", "en");
+  const enDark = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(enDark.violations, JSON.stringify(enDark.violations, null, 2)).toEqual([]);
+
+  // Reduced motion check
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const durationNormal = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--duration-normal").trim()
+  );
+  expect(durationNormal).toBe("0ms");
+});
+
+test("Responsive MD3 breakpoints & 200% zoom have no document horizontal overflow", async ({
+  page,
+}) => {
+  const sizes = [
+    { width: 1360, height: 860 },
+    { width: 900, height: 700 },
+    { width: 700, height: 700 },
+    { width: 390, height: 844 },
+    { width: 680, height: 430 },
+  ];
+
+  for (const size of sizes) {
+    await page.setViewportSize(size);
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(
+      overflow.scrollWidth,
+      `Overflow at ${size.width}x${size.height}: ${JSON.stringify(overflow)}`
+    ).toBeLessThanOrEqual(overflow.innerWidth + 2);
+  }
+
+  // Drawer toggle at mobile breakpoint
+  await page.setViewportSize({ width: 390, height: 844 });
+  const navBtn = page.getByRole("button", { name: "فهرست صحنه‌ها" });
+  const initialPressed = await navBtn.getAttribute("aria-pressed");
+  await navBtn.click();
+  await expect(navBtn).toHaveAttribute("aria-pressed", initialPressed === "true" ? "false" : "true");
+});
+
+test("Script editor typing, Tab/Enter state machine, Shift+Space ZWNJ & layout presets", async ({
+  page,
+}) => {
+  // Start blank document
+  await page.getByRole("button", { name: "جدید" }).click();
+  await page.getByRole("menuitem", { name: "سند خالی" }).click();
+
+  const editor = page.locator(".script-prosemirror");
+  await editor.click();
+
+  // Type scene heading -> Enter -> action
+  await page.keyboard.type("داخلی. اتاق - روز");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".script-block--action").first()).toBeVisible();
+
+  // Empty action -> Tab -> character
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".script-block--character").first()).toBeVisible();
+  await page.keyboard.type("سارا");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".script-block--dialogue").first()).toBeVisible();
+
+  // Insert ZWNJ with Shift+Space
+  await page.keyboard.type("می");
+  await page.keyboard.press("Shift+Space");
+  await page.keyboard.type("روم");
+
+  const dialogueText = await page.locator(".script-block--dialogue").first().textContent();
+  expect(dialogueText).toContain("می\u200cروم");
+
+  // Toggle ZWNJ dots overlay
+  await page.getByRole("button", { name: "نیم‌فاصله" }).click();
+  await expect(page.locator(".zwnj-dot").first()).toBeAttached();
+
+  // Switch to Stage Play & Iranian Classic preset
+  await page.getByRole("button", { name: "نمایشنامه" }).click();
+  await page.getByLabel("قالب مدرن").selectOption("iranian_classic_inline");
+  await expect(page.locator(".script-sheet")).toHaveAttribute(
+    "data-layout-style",
+    "iranian_classic_inline"
+  );
+});
+
+test("Index Cards editing, color tags, reorder & jump to script", async ({ page }) => {
+  await page.getByRole("tab", { name: "کارت‌های صحنه" }).click();
+  await expect(page.getByRole("heading", { name: /کارت‌های صحنه/ })).toBeVisible();
+
+  const firstCard = page.locator(".index-card").first();
+  const firstId = await firstCard.getAttribute("data-scene-card-id");
+  const synopsisBox = firstCard.locator("textarea");
+  await synopsisBox.fill("خلاصه ویرایش‌شده برای تست کارت صحنه");
+
+  await firstCard.getByRole("radio", { name: "زیتونی" }).click();
+  await expect(firstCard).toHaveAttribute("data-color-tag", "sage");
+
+  // Reorder first scene later
+  await firstCard.getByRole("button", { name: "انتقال صحنه به بعد" }).click();
+  const secondCardAfter = page.locator(".index-card").nth(1);
+  await expect(secondCardAfter).toHaveAttribute("data-scene-card-id", firstId!);
+  await expect(secondCardAfter.locator("textarea")).toHaveValue(
+    "خلاصه ویرایش‌شده برای تست کارت صحنه"
+  );
+
+  // Jump back to script
+  await secondCardAfter.getByRole("button", { name: "پرش به صحنه" }).click();
+  await expect(page.locator(".script-prosemirror")).toBeVisible();
+});
+
+test("Beat Board add, WCAG 2.5.7 move, pointer drag & convert to scene", async ({ page }) => {
+  const initialNavText = await page.locator(".navigator-count").textContent();
+
+  await page.getByRole("tab", { name: "تخته ضرباهنگ" }).click();
+  await expect(page.getByRole("heading", { name: "تخته ضرباهنگ" })).toBeVisible();
+
+  // Add new beat in Act 1
+  await page.getByRole("button", { name: "افزودن ضرباهنگ", exact: true }).click();
+  await page.getByLabel("عنوان ضرباهنگ").fill("ضرباهنگ آزمون");
+  await page.getByLabel("شرح کوتاه").fill("شرح تست برای تبدیل به صحنه");
+  await page.getByRole("button", { name: "ذخیره تغییرات" }).click();
+
+  const lane1 = page.locator('[data-act-lane="1"]');
+  const newCard = lane1.locator(".beat-card", { hasText: "ضرباهنگ آزمون" });
+  await expect(newCard).toBeVisible();
+
+  // WCAG 2.5.7 keyboard/button move Act 1 -> Act 2
+  await newCard.getByRole("button", { name: "انتقال به پرده بعد" }).click();
+  const lane2 = page.locator('[data-act-lane="2"]');
+  const cardInLane2 = lane2.locator(".beat-card", { hasText: "ضرباهنگ آزمون" });
+  await expect(cardInLane2).toBeVisible();
+
+  // Pointer drag Act 2 -> Act 3
+  const handle = cardInLane2.getByRole("button", { name: "کشیدن برای جابه‌جایی ضرباهنگ" });
+  const lane3 = page.locator('[data-act-lane="3"]');
+  const hBox = await handle.boundingBox();
+  const l3Box = await lane3.boundingBox();
+  expect(hBox && l3Box).toBeTruthy();
+
+  await page.mouse.move(hBox!.x + hBox!.width / 2, hBox!.y + hBox!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(l3Box!.x + l3Box!.width / 2, l3Box!.y + 120, { steps: 8 });
+  await page.mouse.up();
+
+  const cardInLane3 = lane3.locator(".beat-card", { hasText: "ضرباهنگ آزمون" });
+  await expect(cardInLane3).toBeVisible();
+
+  // Convert beat to scene ("تبدیل به صحنه")
+  await cardInLane3.getByRole("button", { name: "تبدیل به صحنه" }).click();
+  await expect(cardInLane3.getByText("متصل به صحنه")).toBeVisible();
+
+  const updatedNavText = await page.locator(".navigator-count").textContent();
+  expect(updatedNavText).not.toBe(initialNavText);
+
+  // Jump to linked scene
+  await cardInLane3.getByRole("button", { name: "پرش به صحنه" }).click();
+  await expect(page.locator(".script-prosemirror")).toBeVisible();
+});
+
+test("Analytics drawer, Title Page, Export & Snapshots modals", async ({ page }) => {
+  // 1. Analytics Drawer + axe
+  await page.locator(".top-toolbar").getByRole("button", { name: "آمار و تحلیل" }).click();
+  const analyticsDialog = page.locator("dialog.studio-drawer");
+  await expect(analyticsDialog).toBeVisible();
+  await expect(analyticsDialog.getByText("سارا", { exact: true })).toBeVisible();
+  await expect(analyticsDialog.getByText("آرش", { exact: true })).toBeVisible();
+  await expect(analyticsDialog.getByText("کافه نادری", { exact: true })).toBeVisible();
+  const analyticsAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(analyticsAxe.violations, JSON.stringify(analyticsAxe.violations, null, 2)).toEqual([]);
+  await analyticsDialog.getByRole("button", { name: "بستن" }).click();
+
+  // 2. Title Page Modal validation + save
+  await page.getByRole("button", { name: "صفحه عنوان" }).click();
+  const tpDialog = page.locator("dialog", { hasText: "مشخصات اثر و نویسنده" });
+  await expect(tpDialog).toBeVisible();
+  await tpDialog.locator("#tp-title").fill("");
+  await tpDialog.locator("#tp-author").fill("نویسنده تست");
+  await tpDialog.getByRole("button", { name: "ذخیره تغییرات" }).click();
+  await expect(tpDialog.locator(".error-summary")).toBeVisible();
+  await expect(tpDialog.locator("#tp-author")).toHaveValue("نویسنده تست");
+  await tpDialog.locator("#tp-title").fill("عنوان جدید آزمون");
+  await tpDialog.getByRole("button", { name: "ذخیره تغییرات" }).click();
+  await expect(tpDialog).not.toBeVisible();
+
+  await page.getByRole("button", { name: "صفحه عنوان" }).click();
+  await expect(tpDialog.locator("#tp-title")).toHaveValue("عنوان جدید آزمون");
+  await tpDialog.getByRole("button", { name: "انصراف" }).click();
+
+  // 3. Export Modal (PDF + watermark + format switching)
+  await page.getByRole("button", { name: "خروجی / درون‌ریزی" }).click();
+  const exportDialog = page.locator("dialog", { hasText: "قالب خروجی" });
+  await expect(exportDialog).toBeVisible();
+  await exportDialog.locator("#export-watermark").fill("نسخه بررسی");
+  await exportDialog.getByRole("button", { name: "دریافت خروجی" }).click();
+  await expect(exportDialog.locator(".success-summary")).toBeVisible();
+  await exportDialog.getByRole("radio", { name: /Microsoft Word/ }).click();
+  await exportDialog.getByRole("button", { name: "بستن" }).first().click();
+
+  // 4. Snapshots Modal (create, blank doc, inline confirm restore)
+  await page.getByRole("button", { name: "نسخه‌های پشتیبان" }).click();
+  const snapDialog = page.locator("dialog", { hasText: "ایجاد نسخه پشتیبان" });
+  await expect(snapDialog).toBeVisible();
+  await snapDialog.locator("#snapshot-label-input").fill("نسخه تست");
+  await snapDialog.getByRole("button", { name: "ایجاد نسخه پشتیبان" }).click();
+  await expect(snapDialog.locator(".snapshot-row", { hasText: "نسخه تست" })).toBeVisible();
+  await snapDialog.getByRole("button", { name: "بستن" }).first().click();
+
+  await page.getByRole("button", { name: "جدید" }).click();
+  await page.getByRole("menuitem", { name: "سند خالی" }).click();
+
+  await page.getByRole("button", { name: "نسخه‌های پشتیبان" }).click();
+  const row = snapDialog.locator(".snapshot-row", { hasText: "نسخه تست" });
+  await row.getByRole("button", { name: "بازیابی" }).click();
+  await expect(row.locator(".snapshot-confirm")).toBeVisible();
+  await row.getByRole("button", { name: "تایید" }).click();
+  await expect(snapDialog.locator(".snapshot-row", { hasText: "پیش از بازیابی نسخه" })).toBeVisible();
+  await snapDialog.getByRole("button", { name: "بستن" }).first().click();
+
+  await expect(page.locator(".script-prosemirror")).toContainText("کافه نادری");
+});
+
+test("Focus mode, Ctrl+1..7 element switching & Ctrl+D Dual Dialogue", async ({ page }) => {
+  // Switch to Focus mode and verify no sheet header / page-break widgets
+  await page.getByRole("tab", { name: "تمرکز" }).click();
+  await expect(page.locator(".script-sheet")).toHaveAttribute("data-view", "focus");
+  await expect(page.locator(".sheet-header")).toHaveCount(0);
+  await expect(page.locator(".page-break-widget")).toHaveCount(0);
+
+  const focusAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(focusAxe.violations, JSON.stringify(focusAxe.violations, null, 2)).toEqual([]);
+
+  // Start blank document inside Focus mode and verify editing + Ctrl+1..7 + Ctrl+D
+  await page.getByRole("button", { name: "جدید" }).click();
+  await page.getByRole("menuitem", { name: "سند خالی" }).click();
+  await page.getByRole("tab", { name: "تمرکز" }).click();
+  await expect(page.locator(".script-sheet")).toHaveAttribute("data-view", "focus");
+
+  const editor = page.locator(".script-prosemirror");
+  await editor.click();
+  await page.keyboard.type("داخلی. استودیو - روز");
+  await page.keyboard.press("Enter");
+
+  // Ctrl+3 -> character, Ctrl+5 -> dialogue, Ctrl+6 -> transition, Ctrl+2 -> action
+  await page.keyboard.press("Control+3");
+  await page.keyboard.type("سارا");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("سلام.");
+  await page.keyboard.press("Enter");
+
+  await page.keyboard.press("Control+3");
+  await page.keyboard.type("آرش");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("درود.");
+
+  // Pair both character+dialogue groups with Ctrl+D
+  await page.keyboard.press("Control+d");
+  await expect(page.locator('[data-dual-dialogue="true"]').first()).toBeVisible();
+  await expect(page.locator(".dual-dialogue-col")).toHaveCount(2);
+
+  // Unwrap with Ctrl+D again
+  await page.keyboard.press("Control+d");
+  await expect(page.locator('[data-dual-dialogue="true"]')).toHaveCount(0);
+
+  // Switch active block via Ctrl+6 (transition) then Ctrl+2 (action)
+  await page.keyboard.press("Control+6");
+  await expect(page.locator(".status-accent")).toHaveText("گذار");
+  await page.keyboard.press("Control+2");
+  await expect(page.locator(".status-accent")).toHaveText("کنش / توضیح");
+});
+
+test("Space-boundary Auto-ZWNJ with single-Backspace revert", async ({ page }) => {
+  await page.getByRole("button", { name: "جدید" }).click();
+  await page.getByRole("menuitem", { name: "سند خالی" }).click();
+
+  const editor = page.locator(".script-prosemirror");
+  await editor.click();
+  await page.keyboard.type("داخلی. اتاق - روز");
+  await page.keyboard.press("Enter");
+
+  const action = page.locator(".script-block--action").first();
+  await page.keyboard.type("می روم ");
+  await expect(action).toHaveText("می\u200cروم ");
+
+  // Single Backspace reverts only the auto-inserted ZWNJ, preserving the space and letters
+  await page.keyboard.press("Backspace");
+  await expect(action).toHaveText("می روم ");
+});
+
+test("SmartType popover selection & Hygiene toast feedback", async ({ page }) => {
+  const editor = page.locator(".script-prosemirror");
+  await editor.click();
+
+  // Move to end, add a new Character block and type prefix 'س'
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+3");
+  await page.keyboard.type("س");
+
+  const listbox = page.getByRole("listbox", { name: "پیشنهادهای تایپ هوشمند" });
+  await expect(listbox).toBeVisible();
+  const sairaOption = listbox.getByRole("option", { name: /سارا/ }).first();
+  await expect(sairaOption).toBeVisible();
+  await sairaOption.dispatchEvent("mousedown");
+  await expect(listbox).not.toBeVisible();
+  await expect(page.locator(".script-block--character").last()).toContainText("سارا");
+
+  // Live Persian normalization converts Arabic ك/ي on input, then Hygiene confirms clean text
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+2");
+  await page.keyboard.type("كافه يار");
+  const actionText = await page.locator(".script-block--action").last().textContent();
+  expect(actionText).toContain("کافه یار");
+  expect(actionText).not.toContain("\u0643");
+  expect(actionText).not.toContain("\u064A");
+  await page.getByRole("button", { name: "بهداشت متن" }).click();
+  await expect(page.locator('.status-bar [role="status"]')).toContainText("متن پاکیزه است");
+});
+
+test("Global Ctrl+S / Ctrl+B shortcuts & Beat Board inline edit/delete + axe", async ({ page }) => {
+  // Ctrl+B toggles Scene Navigator
+  const navBtn = page.getByRole("button", { name: "فهرست صحنه‌ها" });
+  await expect(navBtn).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Control+b");
+  await expect(navBtn).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Control+b");
+  await expect(navBtn).toHaveAttribute("aria-pressed", "true");
+
+  // Ctrl+S triggers save and keeps saved status
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".status-bar")).toContainText("ذخیره شد");
+
+  // Beat Board edit & delete + axe scan
+  await page.getByRole("tab", { name: "تخته ضرباهنگ" }).click();
+  await expect(page.getByRole("heading", { name: "تخته ضرباهنگ" })).toBeVisible();
+
+  const boardAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(boardAxe.violations, JSON.stringify(boardAxe.violations, null, 2)).toEqual([]);
+
+  const firstBeat = page.locator(".beat-card").first();
+  await firstBeat.getByRole("button", { name: "ویرایش" }).click();
+  await page.getByLabel("عنوان ضرباهنگ").fill("ضرباهنگ ویرایش‌شده");
+  await page.getByRole("button", { name: "ذخیره تغییرات" }).click();
+
+  const editedBeat = page.locator(".beat-card", { hasText: "ضرباهنگ ویرایش‌شده" });
+  await expect(editedBeat).toBeVisible();
+
+  await editedBeat.getByRole("button", { name: "حذف" }).click();
+  await expect(page.locator(".beat-card", { hasText: "ضرباهنگ ویرایش‌شده" })).toHaveCount(0);
+});

@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/farsi-draft-core",
+  "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0

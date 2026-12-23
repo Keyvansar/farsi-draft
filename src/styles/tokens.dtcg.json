@@ -1,0 +1,240 @@
+{
+  "$description": "W3C DTCG 2025.10 three-tier design tokens for Farsi Draft (فارسی‌درفت) with Archival Manuscript light and 4-tier Stage Blackout dark OKLCH themes.",
+  "primitive": {
+    "color": {
+      "$type": "color",
+      "neutral": {
+        "light-canvas": { "$value": "oklch(0.975 0.008 65)" },
+        "light-surface": { "$value": "oklch(0.952 0.010 65)" },
+        "light-elevated": { "$value": "oklch(0.995 0.003 65)" },
+        "light-border": { "$value": "oklch(0.75 0.014 65)" },
+        "light-ink-primary": { "$value": "oklch(0.20 0.012 65)" },
+        "light-ink-secondary": { "$value": "oklch(0.41 0.015 65)" },
+        "dark-tier-0": {
+          "$value": "oklch(0.12 0.012 65)",
+          "$description": "Stage Blackout elevation Tier 0: app canvas"
+        },
+        "dark-tier-1": {
+          "$value": "oklch(0.16 0.010 65)",
+          "$description": "Stage Blackout elevation Tier 1: sidebar and secondary panels"
+        },
+        "dark-tier-2": {
+          "$value": "oklch(0.20 0.008 65)",
+          "$description": "Stage Blackout elevation Tier 2: sticky toolbar and script sheet"
+        },
+        "dark-tier-3": {
+          "$value": "oklch(0.24 0.005 65)",
+          "$description": "Stage Blackout elevation Tier 3: dialogs and SmartType popovers"
+        },
+        "dark-border": { "$value": "oklch(0.46 0.010 65)" },
+        "dark-ink-primary": { "$value": "oklch(0.93 0.006 65)" },
+        "dark-ink-secondary": { "$value": "oklch(0.79 0.008 65)" }
+      },
+      "brand": {
+        "600": {
+          "$value": "oklch(0.45 0.16 18)",
+          "$description": "Theatrical crimson primary accent (light mode)"
+        },
+        "400": {
+          "$value": "oklch(0.74 0.13 18)",
+          "$description": "Lightened chroma-tapered theatrical crimson (dark mode)"
+        },
+        "on-600": { "$value": "oklch(0.99 0.004 18)" },
+        "on-400": { "$value": "oklch(0.15 0.016 18)" }
+      },
+      "brass": {
+        "700": {
+          "$value": "oklch(0.45 0.11 82)",
+          "$description": "Archival brass accent for indicators and markers (light mode)"
+        },
+        "400": {
+          "$value": "oklch(0.78 0.10 82)",
+          "$description": "Archival brass accent (dark mode)"
+        }
+      },
+      "status": {
+        "danger-600": { "$value": "oklch(0.49 0.18 25)" },
+        "danger-400": { "$value": "oklch(0.75 0.14 25)" },
+        "success-600": { "$value": "oklch(0.46 0.13 155)" },
+        "success-400": { "$value": "oklch(0.76 0.11 155)" },
+        "warning-700": { "$value": "oklch(0.48 0.13 75)" },
+        "warning-400": { "$value": "oklch(0.78 0.13 80)" }
+      }
+    },
+    "space": {
+      "$type": "dimension",
+      "0": { "$value": "0px" },
+      "1": { "$value": "4px" },
+      "2": { "$value": "8px" },
+      "3": { "$value": "12px" },
+      "4": { "$value": "16px" },
+      "5": { "$value": "20px" },
+      "6": { "$value": "24px" },
+      "8": { "$value": "32px" },
+      "10": { "$value": "40px" },
+      "12": { "$value": "48px" },
+      "16": { "$value": "64px" }
+    },
+    "radius": {
+      "$type": "dimension",
+      "1": { "$value": "6px" },
+      "2": { "$value": "10px" },
+      "3": { "$value": "16px" },
+      "pill": { "$value": "9999px" }
+    },
+    "font": {
+      "$type": "fontFamily",
+      "ui": {
+        "$value": ["IBM Plex Sans", "Vazirmatn", "system-ui", "sans-serif"]
+      },
+      "script-modern": {
+        "$value": ["IBM Plex Sans", "Vazirmatn", "system-ui", "sans-serif"]
+      },
+      "script-classic": {
+        "$value": ["IBM Plex Sans", "Parastoo", "Vazirmatn", "serif"]
+      },
+      "mono": {
+        "$value": ["ui-monospace", "SFMono-Regular", "Consolas", "monospace"]
+      }
+    },
+    "motion": {
+      "easing": {
+        "$type": "cubicBezier",
+        "out": { "$value": [0.23, 1, 0.32, 1] },
+        "in-out": { "$value": [0.77, 0, 0.175, 1] },
+        "drawer": { "$value": [0.32, 0.72, 0, 1] }
+      },
+      "duration": {
+        "$type": "duration",
+        "instant": { "$value": "0ms" },
+        "fast": { "$value": "140ms" },
+        "normal": { "$value": "200ms" },
+        "drawer": { "$value": "240ms" }
+      }
+    }
+  },
+  "semantic": {
+    "color": {
+      "$type": "color",
+      "surface": {
+        "canvas": {
+          "$value": "{primitive.color.neutral.light-canvas}",
+          "$extensions": { "modes": { "dark": "{primitive.color.neutral.dark-tier-0}" } }
+        },
+        "default": {
+          "$value": "{primitive.color.neutral.light-surface}",
+          "$extensions": { "modes": { "dark": "{primitive.color.neutral.dark-tier-1}" } }
+        },
+        "elevated": {
+          "$value": "{primitive.color.neutral.light-elevated}",
+          "$extensions": { "modes": { "dark": "{primitive.color.neutral.dark-tier-2}" } }
+        },
+        "overlay": {
+          "$value": "{primitive.color.neutral.light-elevated}",
+          "$extensions": { "modes": { "dark": "{primitive.color.neutral.dark-tier-3}" } }
+        }
+      },
+      "text": {
+        "primary": {
+          "$value": "{primitive.color.neutral.light-ink-primary}",
+          "$extensions": { "modes": { "dark": "{primitive.color.neutral.dark-ink-primary}" } }
+        },
+        "secondary": {
+          "$value": "{primitive.color.neutral.light-ink-secondary}",
+          "$extensions": { "modes": { "dark": "{primitive.color.neutral.dark-ink-secondary}" } }
+        },
+        "accent": {
+          "$value": "{primitive.color.brand.600}",
+          "$extensions": { "modes": { "dark": "{primitive.color.brand.400}" } }
+        },
+        "highlight": {
+          "$value": "{primitive.color.brass.700}",
+          "$extensions": { "modes": { "dark": "{primitive.color.brass.400}" } }
+        },
+        "danger": {
+          "$value": "{primitive.color.status.danger-600}",
+          "$extensions": { "modes": { "dark": "{primitive.color.status.danger-400}" } }
+        },
+        "success": {
+          "$value": "{primitive.color.status.success-600}",
+          "$extensions": { "modes": { "dark": "{primitive.color.status.success-400}" } }
+        },
+        "warning": {
+          "$value": "{primitive.color.status.warning-700}",
+          "$extensions": { "modes": { "dark": "{primitive.color.status.warning-400}" } }
+        }
+      },
+      "border": {
+        "subtle": {
+          "$value": "{primitive.color.neutral.light-border}",
+          "$extensions": { "modes": { "dark": "{primitive.color.neutral.dark-border}" } }
+        },
+        "focus": {
+          "$value": "{primitive.color.brand.600}",
+          "$extensions": { "modes": { "dark": "{primitive.color.brand.400}" } }
+        }
+      },
+      "action": {
+        "primary-bg": {
+          "$value": "{primitive.color.brand.600}",
+          "$extensions": { "modes": { "dark": "{primitive.color.brand.400}" } }
+        },
+        "primary-fg": {
+          "$value": "{primitive.color.brand.on-600}",
+          "$extensions": { "modes": { "dark": "{primitive.color.brand.on-400}" } }
+        }
+      }
+    },
+    "spacing": {
+      "$type": "dimension",
+      "inline-icon-gap": { "$value": "{primitive.space.1}" },
+      "toolbar-gap": { "$value": "{primitive.space.2}" },
+      "panel-padding": { "$value": "{primitive.space.4}" },
+      "section-gap": { "$value": "{primitive.space.6}" },
+      "page-gap": { "$value": "{primitive.space.8}" }
+    }
+  },
+  "component": {
+    "button": {
+      "primary": {
+        "bg": {
+          "$type": "color",
+          "$value": "{semantic.color.action.primary-bg}"
+        },
+        "fg": {
+          "$type": "color",
+          "$value": "{semantic.color.action.primary-fg}"
+        }
+      }
+    },
+    "page": {
+      "sheet-bg": {
+        "$type": "color",
+        "$value": "{semantic.color.surface.elevated}"
+      },
+      "sheet-ink": {
+        "$type": "color",
+        "$value": "{semantic.color.text.primary}"
+      },
+      "zwnj-marker": {
+        "$type": "color",
+        "$value": "{semantic.color.text.highlight}"
+      }
+    }
+  },
+  "$extensions": {
+    "contrastPairs": [
+      { "name": "Body primary on canvas", "fg": "{semantic.color.text.primary}", "bg": "{semantic.color.surface.canvas}", "minRatio": 4.5 },
+      { "name": "Body primary on surface", "fg": "{semantic.color.text.primary}", "bg": "{semantic.color.surface.default}", "minRatio": 4.5 },
+      { "name": "Body secondary on canvas", "fg": "{semantic.color.text.secondary}", "bg": "{semantic.color.surface.canvas}", "minRatio": 4.5 },
+      { "name": "Body secondary on elevated", "fg": "{semantic.color.text.secondary}", "bg": "{semantic.color.surface.elevated}", "minRatio": 4.5 },
+      { "name": "Accent text on canvas", "fg": "{semantic.color.text.accent}", "bg": "{semantic.color.surface.canvas}", "minRatio": 4.5 },
+      { "name": "Brass highlight on canvas", "fg": "{semantic.color.text.highlight}", "bg": "{semantic.color.surface.canvas}", "minRatio": 4.5 },
+      { "name": "Danger text on surface", "fg": "{semantic.color.text.danger}", "bg": "{semantic.color.surface.default}", "minRatio": 4.5 },
+      { "name": "Success text on surface", "fg": "{semantic.color.text.success}", "bg": "{semantic.color.surface.default}", "minRatio": 4.5 },
+      { "name": "Primary button label on bg", "fg": "{semantic.color.action.primary-fg}", "bg": "{semantic.color.action.primary-bg}", "minRatio": 4.5 },
+      { "name": "Script sheet ink on sheet bg", "fg": "{component.page.sheet-ink}", "bg": "{component.page.sheet-bg}", "minRatio": 4.5 },
+      { "name": "Focus ring on canvas", "fg": "{semantic.color.border.focus}", "bg": "{semantic.color.surface.canvas}", "minRatio": 3.0 }
+    ]
+  }
+}

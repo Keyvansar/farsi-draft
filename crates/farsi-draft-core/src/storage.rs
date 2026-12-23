@@ -1,0 +1,777 @@
+//! Portable single-file `.fdrst` SQLite persistence with FIFO snapshots and pre-restore safety.
+
+use std::path::Path;
+
+use chrono::Utc;
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::model::{
+    BeatCard, ElementKind, LayoutStyle, PaperSize, ScriptBlock, ScriptDocument, ScriptMode,
+    TitlePage,
+};
+
+pub const SCHEMA_VERSION: i64 = 1;
+pub const MAX_SNAPSHOTS: usize = 50;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StorageError {
+    #[error("SQLite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("JSON serialization error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("Not found: {0}")]
+    NotFound(String),
+    #[error("Invalid data: {0}")]
+    InvalidData(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotMeta {
+    pub id: String,
+    pub label: String,
+    pub created_at_utc: String,
+}
+
+pub struct ProjectStore {
+    conn: Connection,
+}
+
+impl ProjectStore {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
+        let conn = Connection::open(path)?;
+        let store = Self { conn };
+        store.init_schema()?;
+        Ok(store)
+    }
+
+    pub fn open_existing(path: impl AsRef<Path>) -> Result<Self, StorageError> {
+        let path = path.as_ref();
+        if !path.exists() {
+            return Err(StorageError::NotFound(format!(
+                "project file not found: {}",
+                path.display()
+            )));
+        }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = DELETE;",
+        )?;
+        let has_meta: Option<String> = conn
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'project_meta'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if has_meta.is_none() {
+            return Err(StorageError::NotFound(format!(
+                "project_meta table not found in {}",
+                path.display()
+            )));
+        }
+        Ok(Self { conn })
+    }
+
+    pub fn open_in_memory() -> Result<Self, StorageError> {
+        let conn = Connection::open_in_memory()?;
+        let store = Self { conn };
+        store.init_schema()?;
+        Ok(store)
+    }
+
+    fn init_schema(&self) -> Result<(), StorageError> {
+        self.conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = DELETE;
+
+             CREATE TABLE IF NOT EXISTS project_meta (
+                 id INTEGER PRIMARY KEY CHECK (id = 1),
+                 schema_version INTEGER NOT NULL,
+                 doc_id TEXT NOT NULL,
+                 mode TEXT NOT NULL,
+                 layout_style TEXT NOT NULL,
+                 font_preset TEXT NOT NULL,
+                 paper_size TEXT NOT NULL,
+                 watermark_text TEXT,
+                 title TEXT NOT NULL,
+                 subtitle TEXT,
+                 author TEXT NOT NULL,
+                 adaptor_or_translator TEXT,
+                 contact TEXT,
+                 draft_date TEXT,
+                 copyright_note TEXT,
+                 updated_at_utc TEXT NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS script_blocks (
+                 position INTEGER PRIMARY KEY,
+                 id TEXT NOT NULL,
+                 kind TEXT NOT NULL,
+                 text TEXT NOT NULL,
+                 scene_number TEXT,
+                 synopsis TEXT,
+                 color_tag TEXT,
+                 dual_json TEXT
+             );
+
+             CREATE TABLE IF NOT EXISTS beat_cards (
+                 position INTEGER PRIMARY KEY,
+                 id TEXT NOT NULL,
+                 title TEXT NOT NULL,
+                 body TEXT NOT NULL,
+                 act_lane INTEGER NOT NULL,
+                 x REAL NOT NULL,
+                 y REAL NOT NULL,
+                 color TEXT NOT NULL,
+                 linked_scene_id TEXT
+             );
+
+             CREATE TABLE IF NOT EXISTS smart_type_entries (
+                 position INTEGER PRIMARY KEY,
+                 category TEXT NOT NULL,
+                 value TEXT NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS snapshots (
+                 id TEXT PRIMARY KEY,
+                 label TEXT NOT NULL,
+                 created_at_utc TEXT NOT NULL,
+                 payload_json TEXT NOT NULL
+             );",
+        )?;
+        Ok(())
+    }
+
+    pub fn save_document(&mut self, doc: &ScriptDocument) -> Result<(), StorageError> {
+        let tx = self.conn.transaction()?;
+        save_document_in_tx(&tx, doc)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn load_document(&self) -> Result<ScriptDocument, StorageError> {
+        load_document_in_conn(&self.conn)
+    }
+
+    pub fn create_snapshot(
+        &mut self,
+        label: &str,
+        doc: &ScriptDocument,
+    ) -> Result<SnapshotMeta, StorageError> {
+        let tx = self.conn.transaction()?;
+        let meta = insert_snapshot_in_tx(&tx, label, doc)?;
+        tx.commit()?;
+        Ok(meta)
+    }
+
+    pub fn list_snapshots(&self) -> Result<Vec<SnapshotMeta>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, label, created_at_utc
+             FROM snapshots
+             ORDER BY rowid DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(SnapshotMeta {
+                id: row.get(0)?,
+                label: row.get(1)?,
+                created_at_utc: row.get(2)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn restore_snapshot(&mut self, snapshot_id: &str) -> Result<ScriptDocument, StorageError> {
+        let tx = self.conn.transaction()?;
+        let payload: String = tx
+            .query_row(
+                "SELECT payload_json FROM snapshots WHERE id = ?1",
+                params![snapshot_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| StorageError::NotFound(format!("snapshot not found: {snapshot_id}")))?;
+
+        let restored: ScriptDocument = serde_json::from_str(&payload)?;
+
+        // Save a pre-restore safety snapshot of the active document if one exists.
+        match load_document_in_conn(&tx) {
+            Ok(current) => {
+                insert_snapshot_in_tx(&tx, "پیش‌بازگردانی خودکار (Pre-restore safety)", &current)?;
+            }
+            Err(StorageError::NotFound(_)) => {}
+            Err(e) => return Err(e),
+        }
+
+        save_document_in_tx(&tx, &restored)?;
+        tx.commit()?;
+        Ok(restored)
+    }
+}
+
+fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(), StorageError> {
+    let updated_at = Utc::now().to_rfc3339();
+
+    tx.execute(
+        "INSERT INTO project_meta (
+             id, schema_version, doc_id, mode, layout_style, font_preset, paper_size,
+             watermark_text, title, subtitle, author, adaptor_or_translator, contact,
+             draft_date, copyright_note, updated_at_utc
+         ) VALUES (
+             1, ?1, ?2, ?3, ?4, ?5, ?6,
+             ?7, ?8, ?9, ?10, ?11, ?12,
+             ?13, ?14, ?15
+         )
+         ON CONFLICT(id) DO UPDATE SET
+             schema_version = excluded.schema_version,
+             doc_id = excluded.doc_id,
+             mode = excluded.mode,
+             layout_style = excluded.layout_style,
+             font_preset = excluded.font_preset,
+             paper_size = excluded.paper_size,
+             watermark_text = excluded.watermark_text,
+             title = excluded.title,
+             subtitle = excluded.subtitle,
+             author = excluded.author,
+             adaptor_or_translator = excluded.adaptor_or_translator,
+             contact = excluded.contact,
+             draft_date = excluded.draft_date,
+             copyright_note = excluded.copyright_note,
+             updated_at_utc = excluded.updated_at_utc",
+        params![
+            SCHEMA_VERSION,
+            doc.id,
+            doc.mode.as_str(),
+            doc.layout_style.as_str(),
+            doc.font_preset,
+            doc.paper_size.as_str(),
+            doc.watermark_text,
+            doc.title_page.title,
+            doc.title_page.subtitle,
+            doc.title_page.author,
+            doc.title_page.adaptor_or_translator,
+            doc.title_page.contact,
+            doc.title_page.draft_date,
+            doc.title_page.copyright_note,
+            updated_at,
+        ],
+    )?;
+
+    tx.execute("DELETE FROM script_blocks", [])?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO script_blocks (
+                 position, id, kind, text, scene_number, synopsis, color_tag, dual_json
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?;
+        for (pos, block) in doc.blocks.iter().enumerate() {
+            let dual_json = block
+                .dual_columns
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?;
+            stmt.execute(params![
+                pos as i64,
+                block.id,
+                kind_to_str(block.kind),
+                block.text,
+                block.scene_number,
+                block.synopsis,
+                block.color_tag,
+                dual_json,
+            ])?;
+        }
+    }
+
+    tx.execute("DELETE FROM beat_cards", [])?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO beat_cards (
+                 position, id, title, body, act_lane, x, y, color, linked_scene_id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        )?;
+        for (pos, beat) in doc.beats.iter().enumerate() {
+            stmt.execute(params![
+                pos as i64,
+                beat.id,
+                beat.title,
+                beat.body,
+                i64::from(beat.act_lane),
+                f64::from(beat.x),
+                f64::from(beat.y),
+                beat.color,
+                beat.linked_scene_id,
+            ])?;
+        }
+    }
+
+    tx.execute("DELETE FROM smart_type_entries", [])?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO smart_type_entries (position, category, value)
+             VALUES (?1, ?2, ?3)",
+        )?;
+        for (pos, (category, value)) in doc.custom_smart_type.iter().enumerate() {
+            stmt.execute(params![pos as i64, category, value])?;
+        }
+    }
+
+    Ok(())
+}
+
+fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageError> {
+    let meta = conn
+        .query_row(
+            "SELECT doc_id, mode, layout_style, font_preset, paper_size, watermark_text,
+                    title, subtitle, author, adaptor_or_translator, contact, draft_date,
+                    copyright_note
+             FROM project_meta
+             WHERE id = 1",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    TitlePage {
+                        title: row.get(6)?,
+                        subtitle: row.get(7)?,
+                        author: row.get(8)?,
+                        adaptor_or_translator: row.get(9)?,
+                        contact: row.get(10)?,
+                        draft_date: row.get(11)?,
+                        copyright_note: row.get(12)?,
+                    },
+                ))
+            },
+        )
+        .optional()?
+        .ok_or_else(|| StorageError::NotFound("project_meta row not found".into()))?;
+
+    let (doc_id, mode_s, layout_s, font_preset, paper_s, watermark_text, title_page) = meta;
+    let mode = ScriptMode::parse_str(&mode_s)
+        .ok_or_else(|| StorageError::InvalidData(format!("unknown mode: {mode_s}")))?;
+    let layout_style = LayoutStyle::parse_str(&layout_s).ok_or_else(|| {
+        StorageError::InvalidData(format!("unknown layout_style: {layout_s}"))
+    })?;
+    let paper_size = PaperSize::parse_str(&paper_s)
+        .ok_or_else(|| StorageError::InvalidData(format!("unknown paper_size: {paper_s}")))?;
+
+    let mut blocks = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, kind, text, scene_number, synopsis, color_tag, dual_json
+             FROM script_blocks
+             ORDER BY position ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, kind_s, text, scene_number, synopsis, color_tag, dual_json) = row?;
+            let kind = kind_from_str(&kind_s)?;
+            let dual_columns = dual_json
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?;
+            blocks.push(ScriptBlock {
+                id,
+                kind,
+                text,
+                scene_number,
+                synopsis,
+                color_tag,
+                dual_columns,
+            });
+        }
+    }
+
+    let mut beats = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, title, body, act_lane, x, y, color, linked_scene_id
+             FROM beat_cards
+             ORDER BY position ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, f64>(4)?,
+                row.get::<_, f64>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, Option<String>>(7)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, title, body, act_lane, x, y, color, linked_scene_id) = row?;
+            let lane = u8::try_from(act_lane)
+                .map_err(|_| StorageError::InvalidData(format!("invalid act_lane: {act_lane}")))?;
+            beats.push(BeatCard {
+                id,
+                title,
+                body,
+                act_lane: lane,
+                x: x as f32,
+                y: y as f32,
+                color,
+                linked_scene_id,
+            });
+        }
+    }
+
+    let mut custom_smart_type = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT category, value
+             FROM smart_type_entries
+             ORDER BY position ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            custom_smart_type.push(row?);
+        }
+    }
+
+    Ok(ScriptDocument {
+        id: doc_id,
+        mode,
+        layout_style,
+        font_preset,
+        paper_size,
+        watermark_text,
+        title_page,
+        blocks,
+        beats,
+        custom_smart_type,
+    })
+}
+
+fn insert_snapshot_in_tx(
+    tx: &Transaction<'_>,
+    label: &str,
+    doc: &ScriptDocument,
+) -> Result<SnapshotMeta, StorageError> {
+    let id = Uuid::new_v4().to_string();
+    let created_at_utc = Utc::now().to_rfc3339();
+    let payload_json = serde_json::to_string(doc)?;
+
+    tx.execute(
+        "INSERT INTO snapshots (id, label, created_at_utc, payload_json)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![id, label, created_at_utc, payload_json],
+    )?;
+    tx.execute(
+        "DELETE FROM snapshots
+         WHERE rowid NOT IN (
+             SELECT rowid FROM snapshots ORDER BY rowid DESC LIMIT ?1
+         )",
+        params![MAX_SNAPSHOTS as i64],
+    )?;
+
+    Ok(SnapshotMeta {
+        id,
+        label: label.to_string(),
+        created_at_utc,
+    })
+}
+
+fn kind_to_str(kind: ElementKind) -> &'static str {
+    match kind {
+        ElementKind::ActHeading => "act_heading",
+        ElementKind::SceneHeading => "scene_heading",
+        ElementKind::Action => "action",
+        ElementKind::Character => "character",
+        ElementKind::Parenthetical => "parenthetical",
+        ElementKind::Dialogue => "dialogue",
+        ElementKind::DualDialogue => "dual_dialogue",
+        ElementKind::StageDirection => "stage_direction",
+        ElementKind::Transition => "transition",
+        ElementKind::Shot => "shot",
+    }
+}
+
+fn kind_from_str(s: &str) -> Result<ElementKind, StorageError> {
+    match s {
+        "act_heading" => Ok(ElementKind::ActHeading),
+        "scene_heading" => Ok(ElementKind::SceneHeading),
+        "action" => Ok(ElementKind::Action),
+        "character" => Ok(ElementKind::Character),
+        "parenthetical" => Ok(ElementKind::Parenthetical),
+        "dialogue" => Ok(ElementKind::Dialogue),
+        "dual_dialogue" => Ok(ElementKind::DualDialogue),
+        "stage_direction" => Ok(ElementKind::StageDirection),
+        "transition" => Ok(ElementKind::Transition),
+        "shot" => Ok(ElementKind::Shot),
+        other => Err(StorageError::InvalidData(format!("unknown kind: {other}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_doc() -> ScriptDocument {
+        ScriptDocument {
+            id: "doc-phase2".into(),
+            mode: ScriptMode::StagePlay,
+            layout_style: LayoutStyle::IranianClassicInline,
+            font_preset: "parastoo".into(),
+            paper_size: PaperSize::A4,
+            watermark_text: Some("نسخه بازبینی".into()),
+            title_page: TitlePage {
+                title: "کافه نادری".into(),
+                subtitle: Some("نمایشنامه در دو پرده".into()),
+                author: "سارا مرادی".into(),
+                adaptor_or_translator: Some("علی رضایی".into()),
+                contact: Some("contact@example.ir".into()),
+                draft_date: Some("2026-12-22".into()),
+                copyright_note: Some("© ۱۴۰۵".into()),
+            },
+            blocks: vec![
+                ScriptBlock {
+                    id: "b1".into(),
+                    kind: ElementKind::ActHeading,
+                    text: "پرده اول".into(),
+                    scene_number: None,
+                    synopsis: None,
+                    color_tag: None,
+                    dual_columns: None,
+                },
+                ScriptBlock {
+                    id: "b2".into(),
+                    kind: ElementKind::SceneHeading,
+                    text: "داخلی. کافه نادری - شب".into(),
+                    scene_number: Some("۱".into()),
+                    synopsis: Some("آغاز دیدار".into()),
+                    color_tag: Some("brass".into()),
+                    dual_columns: None,
+                },
+                ScriptBlock {
+                    id: "b3".into(),
+                    kind: ElementKind::DualDialogue,
+                    text: String::new(),
+                    scene_number: None,
+                    synopsis: None,
+                    color_tag: None,
+                    dual_columns: Some(Box::new((
+                        vec![
+                            ScriptBlock {
+                                id: "b3l1".into(),
+                                kind: ElementKind::Character,
+                                text: "سارا".into(),
+                                scene_number: None,
+                                synopsis: None,
+                                color_tag: None,
+                                dual_columns: None,
+                            },
+                            ScriptBlock {
+                                id: "b3l2".into(),
+                                kind: ElementKind::Dialogue,
+                                text: "«باید همین الان برویم.»".into(),
+                                scene_number: None,
+                                synopsis: None,
+                                color_tag: None,
+                                dual_columns: None,
+                            },
+                        ],
+                        vec![
+                            ScriptBlock {
+                                id: "b3r1".into(),
+                                kind: ElementKind::Character,
+                                text: "رضا".into(),
+                                scene_number: None,
+                                synopsis: None,
+                                color_tag: None,
+                                dual_columns: None,
+                            },
+                            ScriptBlock {
+                                id: "b3r2".into(),
+                                kind: ElementKind::Dialogue,
+                                text: "صبر کن، هنوز زود است.".into(),
+                                scene_number: None,
+                                synopsis: None,
+                                color_tag: None,
+                                dual_columns: None,
+                            },
+                        ],
+                    ))),
+                },
+            ],
+            beats: vec![BeatCard {
+                id: "bt1".into(),
+                title: "نقطه عطف".into(),
+                body: "افشای راز".into(),
+                act_lane: 2,
+                x: 42.5,
+                y: 88.0,
+                color: "crimson".into(),
+                linked_scene_id: Some("b2".into()),
+            }],
+            custom_smart_type: vec![
+                ("character".into(), "کافه‌چی".into()),
+                ("location".into(), "کافه نادری".into()),
+            ],
+        }
+    }
+
+    #[test]
+    fn round_trip_in_memory_and_on_disk_fdrst() {
+        let doc = sample_doc();
+
+        let mut mem = ProjectStore::open_in_memory().expect("open in memory");
+        mem.save_document(&doc).expect("save mem");
+        assert_eq!(mem.load_document().expect("load mem"), doc);
+
+        let path = std::env::temp_dir().join(format!("farsi_draft_{}.fdrst", Uuid::new_v4()));
+        {
+            let mut disk = ProjectStore::open(&path).expect("open disk");
+            disk.save_document(&doc).expect("save disk");
+        }
+        {
+            let disk = ProjectStore::open(&path).expect("reopen disk");
+            assert_eq!(disk.load_document().expect("reload disk"), doc);
+        }
+        // Single-file portability: no lingering WAL/SHM sidecars.
+        assert!(!path.with_extension("fdrst-wal").exists());
+        assert!(!path.with_extension("fdrst-shm").exists());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sql_injection_and_persian_special_chars_survive_untouched() {
+        let mut doc = sample_doc();
+        let payload = "'); DROP TABLE script_blocks; -- «می‌روم»";
+        doc.title_page.title = payload.into();
+        doc.blocks[1].text = payload.into();
+        doc.custom_smart_type.push(("transition".into(), payload.into()));
+
+        let mut store = ProjectStore::open_in_memory().expect("open");
+        store.save_document(&doc).expect("save");
+        let loaded = store.load_document().expect("load");
+        assert_eq!(loaded.title_page.title, payload);
+        assert_eq!(loaded.blocks[1].text, payload);
+        assert_eq!(loaded.custom_smart_type.last().unwrap().1, payload);
+    }
+
+    #[test]
+    fn snapshot_fifo_cap_prunes_oldest_beyond_fifty() {
+        let mut store = ProjectStore::open_in_memory().expect("open");
+        let mut doc = sample_doc();
+        store.save_document(&doc).expect("save");
+
+        for i in 1..=55 {
+            doc.title_page.title = format!("نسخه {i}");
+            store
+                .create_snapshot(&format!("snap-{i}"), &doc)
+                .expect("create snapshot");
+        }
+
+        let list = store.list_snapshots().expect("list snapshots");
+        assert_eq!(list.len(), MAX_SNAPSHOTS);
+        assert_eq!(list.first().unwrap().label, "snap-55");
+        assert_eq!(list.last().unwrap().label, "snap-6");
+    }
+
+    #[test]
+    fn restore_snapshot_creates_pre_restore_safety_snapshot() {
+        let mut store = ProjectStore::open_in_memory().expect("open");
+        let original = sample_doc();
+        store.save_document(&original).expect("save original");
+        let snap = store
+            .create_snapshot("Before rewrite", &original)
+            .expect("create snap");
+
+        let mut modified = original.clone();
+        modified.title_page.title = "بازنویسی جدید".into();
+        store.save_document(&modified).expect("save modified");
+
+        let restored = store.restore_snapshot(&snap.id).expect("restore");
+        assert_eq!(restored, original);
+        assert_eq!(store.load_document().expect("reload"), original);
+
+        let list = store.list_snapshots().expect("list");
+        assert_eq!(list.len(), 2);
+        assert!(
+            list[0].label.contains("Pre-restore safety"),
+            "expected newest snapshot to be pre-restore safety, got {}",
+            list[0].label
+        );
+        // Safety snapshot preserves the modified document.
+        let safety_restored = store.restore_snapshot(&list[0].id).expect("restore safety");
+        assert_eq!(safety_restored.title_page.title, "بازنویسی جدید");
+
+        let err = store.restore_snapshot("nonexistent-id").unwrap_err();
+        assert!(matches!(err, StorageError::NotFound(_)));
+    }
+
+    #[test]
+    fn open_existing_rejects_missing_and_invalid_files_without_creating() {
+        let missing = std::env::temp_dir().join(format!("farsi_missing_{}.fdrst", Uuid::new_v4()));
+        assert!(!missing.exists());
+        let err = ProjectStore::open_existing(&missing);
+        assert!(matches!(err, Err(StorageError::NotFound(_))));
+        assert!(!missing.exists(), "open_existing must not create missing file");
+
+        let invalid = std::env::temp_dir().join(format!("farsi_invalid_{}.fdrst", Uuid::new_v4()));
+        {
+            let conn = Connection::open(&invalid).expect("create empty sqlite");
+            conn.execute("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)", [])
+                .expect("create unrelated table");
+        }
+        let err_invalid = ProjectStore::open_existing(&invalid);
+        assert!(matches!(err_invalid, Err(StorageError::NotFound(_))));
+        let _ = std::fs::remove_file(&invalid);
+
+        let valid = std::env::temp_dir().join(format!("farsi_valid_{}.fdrst", Uuid::new_v4()));
+        let doc = sample_doc();
+        {
+            let mut store = ProjectStore::open(&valid).expect("create valid");
+            store.save_document(&doc).expect("save valid");
+        }
+        let opened = ProjectStore::open_existing(&valid).expect("open existing valid");
+        assert_eq!(opened.load_document().expect("load"), doc);
+        let _ = std::fs::remove_file(&valid);
+    }
+
+    #[test]
+    fn restore_snapshot_rolls_back_atomically_on_corrupted_payload() {
+        let mut store = ProjectStore::open_in_memory().expect("open");
+        let original = sample_doc();
+        store.save_document(&original).expect("save original");
+        store
+            .conn
+            .execute(
+                "INSERT INTO snapshots (id, label, created_at_utc, payload_json)
+                 VALUES ('bad-snap', 'corrupt', '2026-12-23T00:00:00Z', '{not-valid-json')",
+                [],
+            )
+            .expect("insert corrupt snapshot");
+
+        let err = store.restore_snapshot("bad-snap").unwrap_err();
+        assert!(matches!(err, StorageError::Json(_)));
+        assert_eq!(store.load_document().expect("active doc untouched"), original);
+        assert_eq!(store.list_snapshots().expect("no spurious safety snap").len(), 1);
+    }
+}

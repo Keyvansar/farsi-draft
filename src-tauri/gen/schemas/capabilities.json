@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Least-privilege capability for Farsi Draft: core window APIs and native open/save dialogs only. Zero frontend fs or shell access.","local":true,"windows":["main"],"permissions":["core:default","dialog:allow-open","dialog:allow-save"]}}
