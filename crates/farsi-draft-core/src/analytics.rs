@@ -273,7 +273,9 @@ pub fn compute_analytics(doc: &ScriptDocument) -> ScriptAnalytics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ElementKind, LayoutStyle, PaperSize, ScriptBlock, ScriptMode, TitlePage};
+    use crate::model::{
+        ElementKind, LayoutStyle, PaperSize, ScriptBlock, ScriptDirection, ScriptMode, TitlePage,
+    };
 
     fn blk(id: &str, kind: ElementKind, text: &str) -> ScriptBlock {
         ScriptBlock {
@@ -284,6 +286,8 @@ mod tests {
             synopsis: None,
             color_tag: None,
             dual_columns: None,
+            dir: None,
+            spans: None,
         }
     }
 
@@ -303,10 +307,15 @@ mod tests {
                 contact: None,
                 draft_date: None,
                 copyright_note: None,
+                cast_list: None,
+                notes: None,
             },
             blocks,
             beats: vec![],
             custom_smart_type: vec![],
+            script_direction: ScriptDirection::Rtl,
+            template_id: "final_draft_rtl_block".into(),
+            custom_template: None,
         }
     }
 
@@ -353,6 +362,8 @@ mod tests {
                         blk("dr1d", ElementKind::Dialogue, "نه ده"),
                     ],
                 ))),
+                dir: None,
+                spans: None,
             },
         ]);
         let a = compute_analytics(&doc);

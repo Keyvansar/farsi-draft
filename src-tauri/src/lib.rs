@@ -1,16 +1,27 @@
 //! Thin Tauri v2 desktop shell for Farsi Draft (`فارسی‌درفت`).
 
 mod commands;
+mod templates;
 
 use std::sync::Mutex;
 
+use tauri::Manager;
+
 use commands::ProjectSession;
+use templates::TemplateStore;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Mutex::new(ProjectSession::new()))
+        .setup(|app| {
+            let store = match app.path().app_data_dir() {
+                Ok(dir) => TemplateStore::open_in_dir(dir),
+                Err(_) => TemplateStore::in_memory(),
+            };
+            app.manage(Mutex::new(ProjectSession::with_template_store(store)));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::app_health,
             commands::get_project_state,
@@ -30,6 +41,11 @@ pub fn run() {
             commands::get_script_analytics,
             commands::export_document,
             commands::import_document,
+            commands::list_system_fonts,
+            commands::list_templates,
+            commands::save_custom_template,
+            commands::delete_custom_template,
+            commands::update_custom_smart_type,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Farsi Draft");

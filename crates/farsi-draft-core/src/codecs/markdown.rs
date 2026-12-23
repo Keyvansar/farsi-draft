@@ -101,6 +101,8 @@ fn new_block(kind: ElementKind, text: String) -> ScriptBlock {
         synopsis: None,
         color_tag: None,
         dual_columns: None,
+        dir: None,
+        spans: None,
     }
 }
 
@@ -212,6 +214,8 @@ pub fn import_markdown(input: &str) -> Result<ScriptDocument, CodecError> {
         contact: None,
         draft_date: None,
         copyright_note: None,
+        cast_list: None,
+        notes: None,
     };
 
     let body = if let Some(after_open) = normalized.strip_prefix("---\n") {
@@ -298,6 +302,8 @@ pub fn import_markdown(input: &str) -> Result<ScriptDocument, CodecError> {
                             parse_dual_col(&cells[0]),
                             parse_dual_col(&cells[1]),
                         ))),
+                        dir: None,
+                        spans: None,
                     });
                     expect_dialogue = false;
                     continue;
@@ -391,6 +397,9 @@ pub fn import_markdown(input: &str) -> Result<ScriptDocument, CodecError> {
         blocks,
         beats: Vec::new(),
         custom_smart_type: Vec::new(),
+        script_direction: crate::model::ScriptDirection::Rtl,
+        template_id: crate::model::default_template_id_for_layout(layout_style).to_string(),
+        custom_template: None,
     })
 }
 
@@ -415,6 +424,8 @@ mod tests {
                 contact: Some("a@b.ir".into()),
                 draft_date: Some("۱۴۰۵/۱۰/۰۱".into()),
                 copyright_note: Some("© ۱۴۰۵".into()),
+                cast_list: None,
+                notes: None,
             },
             blocks: vec![
                 new_block(ElementKind::ActHeading, "پرده اول".into()),
@@ -426,6 +437,8 @@ mod tests {
                     synopsis: Some("آغاز دیدار".into()),
                     color_tag: None,
                     dual_columns: None,
+                    dir: None,
+                    spans: None,
                 },
                 new_block(ElementKind::Shot, "نمای نزدیک در".into()),
                 new_block(ElementKind::Action, "نور آرام می‌تابد.".into()),
@@ -451,10 +464,15 @@ mod tests {
                             new_block(ElementKind::Dialogue, "صبر کن.".into()),
                         ],
                     ))),
+                    dir: None,
+                    spans: None,
                 },
             ],
             beats: vec![],
             custom_smart_type: vec![],
+            script_direction: crate::model::ScriptDirection::Rtl,
+            template_id: "iranian_classic_inline".into(),
+            custom_template: None,
         };
 
         let md = export_markdown(&doc);

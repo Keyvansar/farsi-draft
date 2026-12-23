@@ -1,19 +1,53 @@
-//! In-process offline Typst PDF renderer consuming shared `LayoutPreset` + `PaginationMap`.
+//! In-process offline Typst PDF renderer (`typst` + `typst-layout` + `typst-pdf`) consuming
+//! shared `TemplateDefinition` + `PaginationMap` + dynamically loaded system fonts.
 //!
 //! All untrusted document strings pass strictly via typed `sys.inputs` dictionaries so Typst
 //! renders them as literal text content without ever evaluating markup interpolation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
+use chrono::{Datelike, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
-use typst_bake::{IntoDict, IntoValue};
+use typst::diag::{FileError, FileResult};
+use typst::foundations::{Bytes, Datetime, Dict, Duration, IntoValue, Str, Value};
+use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
+use typst::text::{Font, FontBook};
+use typst::utils::LazyHash;
+use typst::{Library, LibraryExt, World};
+use typst_layout::PagedDocument;
 
 use crate::codecs::CodecError;
+use crate::fonts::load_font_files_for_families;
 use crate::model::{
-    font_family_name, ElementKind, LayoutPreset, LayoutStyle, ScriptBlock, ScriptDocument,
+    ElementKind, ElementStyleSpec, InlineMark, ScriptBlock, ScriptDirection, ScriptDocument,
+    TemplateDefinition, TextSpan,
 };
 use crate::pagination::paginate_document;
 use crate::persian::to_persian_digits;
+
+const SCRIPT_TEMPLATE: &str = include_str!("../../templates/script.typ");
+
+const BUNDLED_FONT_BLOBS: [&[u8]; 6] = [
+    include_bytes!("../../../../assets/fonts/ttf/Vazirmatn-Regular.ttf"),
+    include_bytes!("../../../../assets/fonts/ttf/Vazirmatn-Bold.ttf"),
+    include_bytes!("../../../../assets/fonts/ttf/Parastoo.ttf"),
+    include_bytes!("../../../../assets/fonts/ttf/Parastoo-Bold.ttf"),
+    include_bytes!("../../../../assets/fonts/ttf/IBMPlexSans-Regular.ttf"),
+    include_bytes!("../../../../assets/fonts/ttf/IBMPlexSans-Bold.ttf"),
+];
+
+static BUNDLED_FONTS: OnceLock<Vec<Font>> = OnceLock::new();
+
+fn bundled_fonts() -> &'static [Font] {
+    BUNDLED_FONTS.get_or_init(|| {
+        let mut fonts = Vec::new();
+        for blob in BUNDLED_FONT_BLOBS {
+            fonts.extend(Font::iter(Bytes::new(blob)));
+        }
+        fonts
+    })
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct PdfExportOptions {
@@ -30,67 +64,94 @@ impl Default for PdfExportOptions {
     }
 }
 
-#[derive(IntoValue)]
-struct PdfDualLine {
-    kind: String,
-    text: String,
+struct FarsiDraftTypstWorld {
+    library: LazyHash<Library>,
+    book: LazyHash<FontBook>,
+    fonts: Vec<Font>,
+    main: Source,
 }
 
-#[derive(IntoValue)]
-struct PdfPageItem {
-    kind: String,
-    text: String,
-    scene_number: String,
-    is_continuation_header: bool,
-    is_more_marker: bool,
-    dual_col_start: Vec<PdfDualLine>,
-    dual_col_end: Vec<PdfDualLine>,
+impl FarsiDraftTypstWorld {
+    fn new(inputs: Dict, extra_family_names: &[String]) -> Self {
+        let mut book = FontBook::new();
+        let mut fonts = Vec::new();
+
+        for font in bundled_fonts() {
+            book.push(font.info().clone());
+            fonts.push(font.clone());
+        }
+
+        if !extra_family_names.is_empty() {
+            let refs: Vec<&str> = extra_family_names.iter().map(String::as_str).collect();
+            for raw_bytes in load_font_files_for_families(&refs) {
+                for font in Font::iter(Bytes::new(raw_bytes)) {
+                    book.push(font.info().clone());
+                    fonts.push(font);
+                }
+            }
+        }
+
+        let main_id = RootedPath::new(
+            VirtualRoot::Project,
+            VirtualPath::new("script.typ").expect("valid virtual path"),
+        )
+        .intern();
+        let main = Source::new(main_id, SCRIPT_TEMPLATE.to_string());
+
+        let library = Library::builder().with_inputs(inputs).build();
+
+        Self {
+            library: LazyHash::new(library),
+            book: LazyHash::new(book),
+            fonts,
+            main,
+        }
+    }
 }
 
-#[derive(IntoValue)]
-struct PdfPage {
-    page_num_fa: String,
-    items: Vec<PdfPageItem>,
-}
+impl World for FarsiDraftTypstWorld {
+    fn library(&self) -> &LazyHash<Library> {
+        &self.library
+    }
 
-#[derive(IntoValue)]
-struct PdfTitlePage {
-    title: String,
-    subtitle: String,
-    author: String,
-    adaptor_or_translator: String,
-    contact: String,
-    draft_date: String,
-    copyright_note: String,
-}
+    fn book(&self) -> &LazyHash<FontBook> {
+        &self.book
+    }
 
-#[derive(IntoValue, IntoDict)]
-struct PdfInputs {
-    font_primary: String,
-    style_key: String,
-    page_width_mm: f64,
-    page_height_mm: f64,
-    margin_top_mm: f64,
-    margin_bottom_mm: f64,
-    margin_inline_start_mm: f64,
-    margin_inline_end_mm: f64,
-    body_font_pt: f64,
-    line_height_ratio: f64,
-    char_start_mm: f64,
-    char_end_mm: f64,
-    paren_start_mm: f64,
-    paren_end_mm: f64,
-    dial_start_mm: f64,
-    dial_end_mm: f64,
-    stage_start_mm: f64,
-    stage_end_mm: f64,
-    speaker_col_mm: f64,
-    speaker_gutter_mm: f64,
-    watermark_text: String,
-    has_title_page: bool,
-    include_scene_numbers: bool,
-    title_page: PdfTitlePage,
-    pages: Vec<PdfPage>,
+    fn main(&self) -> FileId {
+        self.main.id()
+    }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        if id == self.main.id() {
+            Ok(self.main.clone())
+        } else {
+            Err(FileError::NotFound(id.vpath().get_without_slash().into()))
+        }
+    }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> {
+        Err(FileError::NotFound(id.vpath().get_without_slash().into()))
+    }
+
+    fn font(&self, index: usize) -> Option<Font> {
+        self.fonts.get(index).cloned()
+    }
+
+    fn today(&self, offset: Option<Duration>) -> Option<Datetime> {
+        let dt = match offset {
+            Some(dur) => {
+                let secs_f = dur.seconds().round();
+                if !secs_f.is_finite() || secs_f < i32::MIN as f64 || secs_f > i32::MAX as f64 {
+                    return None;
+                }
+                let tz = FixedOffset::east_opt(secs_f as i32)?;
+                Utc::now().with_timezone(&tz).date_naive()
+            }
+            None => chrono::Local::now().date_naive(),
+        };
+        Datetime::from_ymd(dt.year(), dt.month() as u8, dt.day() as u8)
+    }
 }
 
 fn kind_key(kind: ElementKind) -> &'static str {
@@ -108,14 +169,169 @@ fn kind_key(kind: ElementKind) -> &'static str {
     }
 }
 
-fn map_dual_column(blocks: &[ScriptBlock]) -> Vec<PdfDualLine> {
-    blocks
+fn dict_insert(d: &mut Dict, key: &str, val: impl IntoValue) {
+    d.insert(Str::from(key), val.into_value());
+}
+
+fn style_to_dict(spec: &ElementStyleSpec, tpl: &TemplateDefinition) -> Value {
+    let mut d = Dict::new();
+    let font = spec
+        .font_family
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&tpl.default_font_family);
+    let latin_font = spec
+        .latin_font_family
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&tpl.default_latin_font_family);
+    dict_insert(&mut d, "font", font.to_string());
+    dict_insert(&mut d, "latin_font", latin_font.to_string());
+    dict_insert(&mut d, "size_pt", f64::from(spec.font_size_pt));
+    dict_insert(&mut d, "bold", spec.bold);
+    dict_insert(&mut d, "italic", spec.italic);
+    dict_insert(&mut d, "underline", spec.underline);
+    dict_insert(&mut d, "align", spec.align.as_str().to_string());
+    dict_insert(&mut d, "indent_start_mm", f64::from(spec.indent_start_mm));
+    dict_insert(&mut d, "indent_end_mm", f64::from(spec.indent_end_mm));
+    dict_insert(&mut d, "space_before_pt", f64::from(spec.space_before_pt));
+    dict_insert(&mut d, "space_after_pt", f64::from(spec.space_after_pt));
+    dict_insert(
+        &mut d,
+        "line_height_ratio",
+        f64::from(spec.line_height_ratio),
+    );
+    dict_insert(&mut d, "muted", spec.muted);
+    d.into_value()
+}
+
+fn styles_dict(tpl: &TemplateDefinition) -> Dict {
+    let mut d = Dict::new();
+    d.insert(Str::from("act_heading"), style_to_dict(&tpl.act_heading, tpl));
+    d.insert(
+        Str::from("scene_heading"),
+        style_to_dict(&tpl.scene_heading, tpl),
+    );
+    d.insert(Str::from("action"), style_to_dict(&tpl.action, tpl));
+    d.insert(Str::from("character"), style_to_dict(&tpl.character, tpl));
+    d.insert(
+        Str::from("parenthetical"),
+        style_to_dict(&tpl.parenthetical, tpl),
+    );
+    d.insert(
+        Str::from("inline_parenthetical"),
+        style_to_dict(&tpl.inline_parenthetical, tpl),
+    );
+    d.insert(Str::from("dialogue"), style_to_dict(&tpl.dialogue, tpl));
+    d.insert(
+        Str::from("stage_direction"),
+        style_to_dict(&tpl.stage_direction, tpl),
+    );
+    d.insert(
+        Str::from("transition"),
+        style_to_dict(&tpl.transition, tpl),
+    );
+    d.insert(Str::from("shot"), style_to_dict(&tpl.shot, tpl));
+    d
+}
+
+fn spans_to_values(spans: Option<&[TextSpan]>) -> Vec<Value> {
+    let Some(spans) = spans else {
+        return Vec::new();
+    };
+    spans
         .iter()
-        .map(|b| PdfDualLine {
-            kind: kind_key(b.kind).to_string(),
-            text: b.text.clone(),
+        .map(|sp| {
+            let mut d = Dict::new();
+            dict_insert(&mut d, "text", sp.text.clone());
+            dict_insert(&mut d, "bold", sp.marks.contains(&InlineMark::Bold));
+            dict_insert(&mut d, "italic", sp.marks.contains(&InlineMark::Italic));
+            dict_insert(
+                &mut d,
+                "underline",
+                sp.marks.contains(&InlineMark::Underline),
+            );
+            dict_insert(
+                &mut d,
+                "highlight",
+                sp.marks.contains(&InlineMark::Highlight),
+            );
+            dict_insert(
+                &mut d,
+                "inline_parenthetical",
+                sp.marks.contains(&InlineMark::InlineParenthetical),
+            );
+            d.into_value()
         })
         .collect()
+}
+
+fn map_dual_column(
+    doc: &ScriptDocument,
+    tpl: &TemplateDefinition,
+    blocks: &[ScriptBlock],
+) -> Vec<Value> {
+    blocks
+        .iter()
+        .map(|b| {
+            let mut d = Dict::new();
+            dict_insert(&mut d, "kind", kind_key(b.kind).to_string());
+            dict_insert(&mut d, "text", b.text.clone());
+            dict_insert(
+                &mut d,
+                "dir",
+                doc.resolve_block_dir(b, tpl).as_str().to_string(),
+            );
+            dict_insert(&mut d, "spans", spans_to_values(b.spans.as_deref()));
+            d.into_value()
+        })
+        .collect()
+}
+
+fn collect_system_families(tpl: &TemplateDefinition) -> Vec<String> {
+    let bundled: HashSet<&'static str> = ["vazirmatn", "parastoo", "ibm plex sans"]
+        .into_iter()
+        .collect();
+    let mut seen = HashSet::new();
+    let mut families = Vec::new();
+
+    let mut push_if_external = |name: &str| {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let lower = trimmed.to_lowercase();
+        if bundled.contains(lower.as_str()) {
+            return;
+        }
+        if seen.insert(lower) {
+            families.push(trimmed.to_string());
+        }
+    };
+
+    push_if_external(&tpl.default_font_family);
+    push_if_external(&tpl.default_latin_font_family);
+    for spec in [
+        &tpl.act_heading,
+        &tpl.scene_heading,
+        &tpl.action,
+        &tpl.character,
+        &tpl.parenthetical,
+        &tpl.inline_parenthetical,
+        &tpl.dialogue,
+        &tpl.stage_direction,
+        &tpl.transition,
+        &tpl.shot,
+    ] {
+        if let Some(ref f) = spec.font_family {
+            push_if_external(f);
+        }
+        if let Some(ref f) = spec.latin_font_family {
+            push_if_external(f);
+        }
+    }
+
+    families
 }
 
 pub fn export_pdf(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
@@ -126,121 +342,227 @@ pub fn export_pdf_with_options(
     doc: &ScriptDocument,
     opts: PdfExportOptions,
 ) -> Result<Vec<u8>, CodecError> {
-    let preset = LayoutPreset::for_layout(doc.layout_style, doc.paper_size);
+    let tpl = doc.effective_template();
     let pagination = paginate_document(doc);
 
     let block_map: HashMap<&str, &ScriptBlock> =
         doc.blocks.iter().map(|b| (b.id.as_str(), b)).collect();
 
-    let font_primary = font_family_name(&doc.font_preset).to_string();
-
-    let style_key = match doc.layout_style {
-        LayoutStyle::FinalDraftRtlBlock => "final_draft_rtl_block",
-        LayoutStyle::IranianClassicInline => "iranian_classic_inline",
-    }
-    .to_string();
-
     let has_title_page = opts.include_title_page
-        && (!doc.title_page.title.trim().is_empty() || !doc.title_page.author.trim().is_empty());
-
-    let pages = pagination
-        .pages
-        .iter()
-        .map(|page| {
-            let items = page
-                .items
-                .iter()
-                .map(|item| {
-                    let source = block_map.get(item.block_id.as_str()).copied();
-                    let scene_number = if opts.include_scene_numbers
-                        && item.kind == ElementKind::SceneHeading
-                    {
-                        source
-                            .and_then(|b| b.scene_number.as_deref())
-                            .map(to_persian_digits)
-                            .unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
-                    let (dual_col_start, dual_col_end) = if item.kind == ElementKind::DualDialogue {
-                        if let Some(cols) = source.and_then(|b| b.dual_columns.as_deref()) {
-                            (map_dual_column(&cols.0), map_dual_column(&cols.1))
-                        } else {
-                            (Vec::new(), Vec::new())
-                        }
-                    } else {
-                        (Vec::new(), Vec::new())
-                    };
-                    PdfPageItem {
-                        kind: kind_key(item.kind).to_string(),
-                        text: item.text.clone(),
-                        scene_number,
-                        is_continuation_header: item.is_continuation_header,
-                        is_more_marker: item.is_more_marker,
-                        dual_col_start,
-                        dual_col_end,
-                    }
-                })
-                .collect();
-
-            PdfPage {
-                page_num_fa: to_persian_digits(&page.page_number.to_string()),
-                items,
-            }
-        })
-        .collect();
-
-    let inputs = PdfInputs {
-        font_primary,
-        style_key,
-        page_width_mm: f64::from(preset.page_width_mm),
-        page_height_mm: f64::from(preset.page_height_mm),
-        margin_top_mm: f64::from(preset.margin_top_mm),
-        margin_bottom_mm: f64::from(preset.margin_bottom_mm),
-        margin_inline_start_mm: f64::from(preset.margin_inline_start_mm),
-        margin_inline_end_mm: f64::from(preset.margin_inline_end_mm),
-        body_font_pt: f64::from(preset.body_font_pt),
-        line_height_ratio: f64::from(preset.line_height_ratio),
-        char_start_mm: f64::from(preset.character.inset_start_mm),
-        char_end_mm: f64::from(preset.character.inset_end_mm),
-        paren_start_mm: f64::from(preset.parenthetical.inset_start_mm),
-        paren_end_mm: f64::from(preset.parenthetical.inset_end_mm),
-        dial_start_mm: f64::from(preset.dialogue.inset_start_mm),
-        dial_end_mm: f64::from(preset.dialogue.inset_end_mm),
-        stage_start_mm: f64::from(preset.stage_direction.inset_start_mm),
-        stage_end_mm: f64::from(preset.stage_direction.inset_end_mm),
-        speaker_col_mm: f64::from(preset.speaker_column_mm.unwrap_or(0.0)),
-        speaker_gutter_mm: f64::from(preset.speaker_gutter_mm.unwrap_or(0.0)),
-        watermark_text: doc.watermark_text.clone().unwrap_or_default(),
-        has_title_page,
-        include_scene_numbers: opts.include_scene_numbers,
-        title_page: PdfTitlePage {
-            title: doc.title_page.title.clone(),
-            subtitle: doc.title_page.subtitle.clone().unwrap_or_default(),
-            author: doc.title_page.author.clone(),
-            adaptor_or_translator: doc
+        && (!doc.title_page.title.trim().is_empty()
+            || !doc.title_page.author.trim().is_empty()
+            || doc
                 .title_page
-                .adaptor_or_translator
-                .clone()
-                .unwrap_or_default(),
-            contact: doc.title_page.contact.clone().unwrap_or_default(),
-            draft_date: doc.title_page.draft_date.clone().unwrap_or_default(),
-            copyright_note: doc.title_page.copyright_note.clone().unwrap_or_default(),
-        },
-        pages,
-    };
+                .cast_list
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || doc
+                .title_page
+                .notes
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty()));
 
-    // Single `typst_bake::document!` call site in the crate to avoid duplicating embedded fonts.
-    typst_bake::document!("script.typ")
-        .with_inputs(inputs)
-        .to_pdf()
-        .map_err(|e| CodecError::Pdf(e.to_string()))
+    let mut pages_val = Vec::with_capacity(pagination.pages.len());
+    for page in &pagination.pages {
+        let mut items_val = Vec::with_capacity(page.items.len());
+        for item in &page.items {
+            let source = block_map.get(item.block_id.as_str()).copied();
+            let dir = match source {
+                Some(b) => doc.resolve_block_dir(b, &tpl).as_str(),
+                None => doc.script_direction.as_str(),
+            };
+            let scene_number = if opts.include_scene_numbers
+                && item.kind == ElementKind::SceneHeading
+            {
+                source
+                    .and_then(|b| b.scene_number.as_deref())
+                    .map(to_persian_digits)
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let (dual_col_start, dual_col_end) = if item.kind == ElementKind::DualDialogue {
+                if let Some(cols) = source.and_then(|b| b.dual_columns.as_deref()) {
+                    (
+                        map_dual_column(doc, &tpl, &cols.0),
+                        map_dual_column(doc, &tpl, &cols.1),
+                    )
+                } else {
+                    (Vec::new(), Vec::new())
+                }
+            } else {
+                (Vec::new(), Vec::new())
+            };
+
+            let spans = if !item.is_continuation_header && !item.is_more_marker {
+                source
+                    .filter(|b| b.text == item.text)
+                    .and_then(|b| b.spans.as_deref())
+            } else {
+                None
+            };
+
+            let mut item_dict = Dict::new();
+            dict_insert(&mut item_dict, "kind", kind_key(item.kind).to_string());
+            dict_insert(&mut item_dict, "text", item.text.clone());
+            dict_insert(&mut item_dict, "dir", dir.to_string());
+            dict_insert(&mut item_dict, "scene_number", scene_number);
+            dict_insert(
+                &mut item_dict,
+                "is_continuation_header",
+                item.is_continuation_header,
+            );
+            dict_insert(&mut item_dict, "is_more_marker", item.is_more_marker);
+            dict_insert(&mut item_dict, "spans", spans_to_values(spans));
+            dict_insert(&mut item_dict, "dual_col_start", dual_col_start);
+            dict_insert(&mut item_dict, "dual_col_end", dual_col_end);
+            items_val.push(item_dict.into_value());
+        }
+
+        let page_num_str = match doc.script_direction {
+            ScriptDirection::Rtl => to_persian_digits(&page.page_number.to_string()),
+            ScriptDirection::Ltr => page.page_number.to_string(),
+        };
+        let mut page_dict = Dict::new();
+        dict_insert(&mut page_dict, "page_num_fa", page_num_str);
+        dict_insert(&mut page_dict, "items", items_val);
+        pages_val.push(page_dict.into_value());
+    }
+
+    let mut tp_dict = Dict::new();
+    dict_insert(&mut tp_dict, "title", doc.title_page.title.clone());
+    dict_insert(
+        &mut tp_dict,
+        "subtitle",
+        doc.title_page.subtitle.clone().unwrap_or_default(),
+    );
+    dict_insert(&mut tp_dict, "author", doc.title_page.author.clone());
+    dict_insert(
+        &mut tp_dict,
+        "adaptor_or_translator",
+        doc.title_page
+            .adaptor_or_translator
+            .clone()
+            .unwrap_or_default(),
+    );
+    dict_insert(
+        &mut tp_dict,
+        "contact",
+        doc.title_page.contact.clone().unwrap_or_default(),
+    );
+    dict_insert(
+        &mut tp_dict,
+        "draft_date",
+        doc.title_page.draft_date.clone().unwrap_or_default(),
+    );
+    dict_insert(
+        &mut tp_dict,
+        "copyright_note",
+        doc.title_page.copyright_note.clone().unwrap_or_default(),
+    );
+    dict_insert(
+        &mut tp_dict,
+        "cast_list",
+        doc.title_page.cast_list.clone().unwrap_or_default(),
+    );
+    dict_insert(
+        &mut tp_dict,
+        "notes",
+        doc.title_page.notes.clone().unwrap_or_default(),
+    );
+
+    let mut inputs = Dict::new();
+    dict_insert(
+        &mut inputs,
+        "default_dir",
+        doc.script_direction.as_str().to_string(),
+    );
+    dict_insert(&mut inputs, "default_font", tpl.default_font_family.clone());
+    dict_insert(
+        &mut inputs,
+        "default_latin_font",
+        tpl.default_latin_font_family.clone(),
+    );
+    dict_insert(
+        &mut inputs,
+        "dialogue_layout",
+        tpl.dialogue_layout.as_str().to_string(),
+    );
+    dict_insert(
+        &mut inputs,
+        "speaker_col_mm",
+        f64::from(tpl.speaker_column_mm),
+    );
+    dict_insert(
+        &mut inputs,
+        "speaker_gutter_mm",
+        f64::from(tpl.speaker_gutter_mm),
+    );
+    dict_insert(&mut inputs, "speaker_suffix", tpl.speaker_suffix.clone());
+    dict_insert(&mut inputs, "page_width_mm", f64::from(tpl.page_width_mm));
+    dict_insert(&mut inputs, "page_height_mm", f64::from(tpl.page_height_mm));
+    dict_insert(&mut inputs, "margin_top_mm", f64::from(tpl.margin_top_mm));
+    dict_insert(
+        &mut inputs,
+        "margin_bottom_mm",
+        f64::from(tpl.margin_bottom_mm),
+    );
+    dict_insert(
+        &mut inputs,
+        "margin_inline_start_mm",
+        f64::from(tpl.margin_inline_start_mm),
+    );
+    dict_insert(
+        &mut inputs,
+        "margin_inline_end_mm",
+        f64::from(tpl.margin_inline_end_mm),
+    );
+    dict_insert(
+        &mut inputs,
+        "watermark_text",
+        doc.watermark_text.clone().unwrap_or_default(),
+    );
+    dict_insert(&mut inputs, "has_title_page", has_title_page);
+    dict_insert(
+        &mut inputs,
+        "include_scene_numbers",
+        opts.include_scene_numbers,
+    );
+    dict_insert(&mut inputs, "styles", styles_dict(&tpl));
+    dict_insert(&mut inputs, "title_page", tp_dict);
+    dict_insert(&mut inputs, "pages", pages_val);
+
+    let extra_families = collect_system_families(&tpl);
+    let world = FarsiDraftTypstWorld::new(inputs, &extra_families);
+    let warned = typst::compile::<PagedDocument>(&world);
+    typst::comemo::evict(0);
+
+    let compiled = warned.output.map_err(|diags| {
+        let msg = diags
+            .iter()
+            .map(|d| d.message.to_string())
+            .collect::<Vec<_>>()
+            .join("; ");
+        CodecError::Pdf(msg)
+    })?;
+
+    typst_pdf::pdf(&compiled, &typst_pdf::PdfOptions::default()).map_err(|diags| {
+        let msg = diags
+            .iter()
+            .map(|d| d.message.to_string())
+            .collect::<Vec<_>>()
+            .join("; ");
+        CodecError::Pdf(msg)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{PaperSize, ScriptMode, TitlePage};
+    use crate::model::{
+        default_template_id_for_layout, BlockDirection, LayoutStyle, PaperSize, ScriptMode,
+        TitlePage,
+    };
 
     fn blk(id: &str, kind: ElementKind, text: &str) -> ScriptBlock {
         ScriptBlock {
@@ -251,6 +573,8 @@ mod tests {
             synopsis: None,
             color_tag: None,
             dual_columns: None,
+            dir: None,
+            spans: None,
         }
     }
 
@@ -270,6 +594,8 @@ mod tests {
                 contact: None,
                 draft_date: None,
                 copyright_note: None,
+                cast_list: None,
+                notes: None,
             },
             blocks: vec![
                 ScriptBlock {
@@ -280,6 +606,8 @@ mod tests {
                     synopsis: None,
                     color_tag: None,
                     dual_columns: None,
+                    dir: None,
+                    spans: None,
                 },
                 blk("a1", ElementKind::Action, "سارا کنار پنجره ایستاده است."),
                 blk("c1", ElementKind::Character, "سارا"),
@@ -289,6 +617,9 @@ mod tests {
             ],
             beats: vec![],
             custom_smart_type: vec![],
+            script_direction: ScriptDirection::Rtl,
+            template_id: default_template_id_for_layout(style).into(),
+            custom_template: None,
         }
     }
 
@@ -310,7 +641,8 @@ mod tests {
         doc.title_page.contact = Some("info@example.ir".into());
         doc.title_page.draft_date = Some("۱۴۰۵/۱۰/۰۱".into());
         doc.blocks.insert(0, blk("act1", ElementKind::ActHeading, "پرده اول"));
-        doc.blocks.push(blk("sd1", ElementKind::StageDirection, "نور صحنه کم می‌شود."));
+        doc.blocks
+            .push(blk("sd1", ElementKind::StageDirection, "نور صحنه کم می‌شود."));
         doc.blocks.push(ScriptBlock {
             id: "dual1".into(),
             kind: ElementKind::DualDialogue,
@@ -328,6 +660,8 @@ mod tests {
                     blk("dr2", ElementKind::Dialogue, "هیچ جا نمی‌روم!"),
                 ],
             ))),
+            dir: None,
+            spans: None,
         });
 
         let bytes = export_pdf(&doc).expect("classic stage play pdf should succeed");
@@ -374,5 +708,78 @@ mod tests {
         let bytes = export_pdf(&doc).expect("metacharacters must render as literal text");
         assert!(bytes.starts_with(b"%PDF-1."));
         assert!(bytes.len() > 5_000);
+    }
+
+    #[test]
+    fn multilingual_documentary_with_inline_parenthetical_and_custom_stage_dir_renders_pdf() {
+        let mut custom = TemplateDefinition::builtin_by_id("documentary_multilingual").unwrap();
+        custom.is_builtin = false;
+        custom.id = "custom-b-nazanin".into();
+        custom.stage_direction.font_family = Some("B Nazanin".into());
+        custom.stage_direction.font_size_pt = 9.0;
+        custom.stage_direction.italic = true;
+        custom.stage_direction.indent_start_mm = 20.0;
+
+        let mut doc = base_doc(LayoutStyle::IranianClassicInline, PaperSize::A4, "parastoo");
+        doc.mode = ScriptMode::StagePlay;
+        doc.template_id = "documentary_multilingual".into();
+        doc.custom_template = Some(custom);
+        doc.title_page.cast_list = Some("سارا: راوی\nJOHN: Witness".into());
+        doc.title_page.notes = Some("اجرای آزمایشی چندزبانه".into());
+        doc.watermark_text = Some(r##"#panic("safe") [ok]"##.into());
+
+        let mut fa_dial = blk("d_fa", ElementKind::Dialogue, "باید (به آرامی) حقیقت را گفت.");
+        fa_dial.dir = Some(BlockDirection::Rtl);
+        fa_dial.spans = Some(vec![
+            TextSpan {
+                text: "باید ".into(),
+                marks: vec![],
+            },
+            TextSpan {
+                text: "(به آرامی)".into(),
+                marks: vec![InlineMark::InlineParenthetical, InlineMark::Italic],
+            },
+            TextSpan {
+                text: r##" حقیقت #1 [test] را گفت."##.into(),
+                marks: vec![InlineMark::Bold],
+            },
+        ]);
+
+        let mut en_char = blk("c_en", ElementKind::Character, "JOHN");
+        en_char.dir = Some(BlockDirection::Ltr);
+
+        let mut en_dial = blk("d_en", ElementKind::Dialogue, "We met (quietly) in #London.");
+        en_dial.dir = Some(BlockDirection::Ltr);
+        en_dial.spans = Some(vec![
+            TextSpan {
+                text: "We met ".into(),
+                marks: vec![],
+            },
+            TextSpan {
+                text: "(quietly)".into(),
+                marks: vec![InlineMark::InlineParenthetical, InlineMark::Italic],
+            },
+            TextSpan {
+                text: r##" in #London \ @1999."##.into(),
+                marks: vec![InlineMark::Highlight],
+            },
+        ]);
+
+        doc.blocks = vec![
+            blk("sc1", ElementKind::SceneHeading, "صحنه اول: گفتگو"),
+            blk(
+                "sd1",
+                ElementKind::StageDirection,
+                "(نور صحنه روی میز متمرکز می‌شود.)",
+            ),
+            blk("c_fa", ElementKind::Character, "سارا"),
+            fa_dial,
+            en_char,
+            en_dial,
+        ];
+
+        let bytes = export_pdf(&doc).expect("multilingual pdf export should succeed");
+        assert!(bytes.starts_with(b"%PDF-1."));
+        assert!(bytes.len() > 5_000, "got {} bytes", bytes.len());
     }
 }

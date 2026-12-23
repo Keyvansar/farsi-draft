@@ -1,4 +1,4 @@
-//! Unified Script AST and canonical shared `LayoutPreset` geometry for Farsi Draft.
+//! Unified Script AST, Template definitions, and canonical shared `LayoutPreset` geometry for Farsi Draft.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,40 @@ pub enum LayoutStyle {
 pub enum PaperSize {
     A4,
     Letter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptDirection {
+    #[default]
+    Rtl,
+    Ltr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockDirection {
+    #[default]
+    Auto,
+    Rtl,
+    Ltr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InlineMark {
+    Bold,
+    Italic,
+    Underline,
+    Highlight,
+    InlineParenthetical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DialogueLayout {
+    StackedBlock,
+    InlineHangingColumn,
 }
 
 impl ScriptMode {
@@ -74,12 +108,99 @@ impl PaperSize {
     }
 }
 
+impl ScriptDirection {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Rtl => "rtl",
+            Self::Ltr => "ltr",
+        }
+    }
+
+    pub fn parse_str(s: &str) -> Option<Self> {
+        match s {
+            "rtl" => Some(Self::Rtl),
+            "ltr" => Some(Self::Ltr),
+            _ => None,
+        }
+    }
+}
+
+impl BlockDirection {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Rtl => "rtl",
+            Self::Ltr => "ltr",
+        }
+    }
+
+    pub fn parse_str(s: &str) -> Option<Self> {
+        match s {
+            "auto" => Some(Self::Auto),
+            "rtl" => Some(Self::Rtl),
+            "ltr" => Some(Self::Ltr),
+            _ => None,
+        }
+    }
+}
+
+impl InlineMark {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Bold => "bold",
+            Self::Italic => "italic",
+            Self::Underline => "underline",
+            Self::Highlight => "highlight",
+            Self::InlineParenthetical => "inline_parenthetical",
+        }
+    }
+
+    pub fn parse_str(s: &str) -> Option<Self> {
+        match s {
+            "bold" => Some(Self::Bold),
+            "italic" => Some(Self::Italic),
+            "underline" => Some(Self::Underline),
+            "highlight" => Some(Self::Highlight),
+            "inline_parenthetical" => Some(Self::InlineParenthetical),
+            _ => None,
+        }
+    }
+}
+
+impl DialogueLayout {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::StackedBlock => "stacked_block",
+            Self::InlineHangingColumn => "inline_hanging_column",
+        }
+    }
+
+    pub fn parse_str(s: &str) -> Option<Self> {
+        match s {
+            "stacked_block" => Some(Self::StackedBlock),
+            "inline_hanging_column" => Some(Self::InlineHangingColumn),
+            _ => None,
+        }
+    }
+}
+
 pub fn font_family_name(font_preset: &str) -> &'static str {
     if font_preset.eq_ignore_ascii_case("parastoo") {
         "Parastoo"
     } else {
         "Vazirmatn"
     }
+}
+
+pub fn default_template_id_for_layout(style: LayoutStyle) -> &'static str {
+    match style {
+        LayoutStyle::FinalDraftRtlBlock => "final_draft_rtl_block",
+        LayoutStyle::IranianClassicInline => "iranian_classic_inline",
+    }
+}
+
+fn default_template_id() -> String {
+    "final_draft_rtl_block".to_string()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +224,570 @@ pub enum TextAlign {
     Start,
     Center,
     End,
+    Justify,
+}
+
+impl TextAlign {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Center => "center",
+            Self::End => "end",
+            Self::Justify => "justify",
+        }
+    }
+
+    pub fn parse_str(s: &str) -> Option<Self> {
+        match s {
+            "start" => Some(Self::Start),
+            "center" => Some(Self::Center),
+            "end" => Some(Self::End),
+            "justify" => Some(Self::Justify),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextSpan {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<InlineMark>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ElementStyleSpec {
+    #[serde(default)]
+    pub font_family: Option<String>,
+    #[serde(default)]
+    pub latin_font_family: Option<String>,
+    pub font_size_pt: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub align: TextAlign,
+    pub indent_start_mm: f32,
+    pub indent_end_mm: f32,
+    pub space_before_pt: f32,
+    pub space_after_pt: f32,
+    pub line_height_ratio: f32,
+    pub keep_with_next: bool,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TemplateDefinition {
+    pub id: String,
+    pub name_fa: String,
+    pub name_en: String,
+    pub is_builtin: bool,
+    pub base_mode: ScriptMode,
+    pub paper_size: PaperSize,
+    pub default_direction: ScriptDirection,
+    pub per_block_auto_dir: bool,
+    pub page_width_mm: f32,
+    pub page_height_mm: f32,
+    pub margin_top_mm: f32,
+    pub margin_bottom_mm: f32,
+    pub margin_inline_start_mm: f32,
+    pub margin_inline_end_mm: f32,
+    pub default_font_family: String,
+    pub default_latin_font_family: String,
+    pub dialogue_layout: DialogueLayout,
+    pub speaker_column_mm: f32,
+    pub speaker_gutter_mm: f32,
+    pub speaker_suffix: String,
+    pub auto_inline_parenthetical: bool,
+    pub act_heading: ElementStyleSpec,
+    pub scene_heading: ElementStyleSpec,
+    pub action: ElementStyleSpec,
+    pub character: ElementStyleSpec,
+    pub parenthetical: ElementStyleSpec,
+    pub inline_parenthetical: ElementStyleSpec,
+    pub dialogue: ElementStyleSpec,
+    pub stage_direction: ElementStyleSpec,
+    pub transition: ElementStyleSpec,
+    pub shot: ElementStyleSpec,
+}
+
+fn base_style(font_size_pt: f32, line_height_ratio: f32) -> ElementStyleSpec {
+    ElementStyleSpec {
+        font_family: None,
+        latin_font_family: None,
+        font_size_pt,
+        bold: false,
+        italic: false,
+        underline: false,
+        align: TextAlign::Start,
+        indent_start_mm: 0.0,
+        indent_end_mm: 0.0,
+        space_before_pt: 0.0,
+        space_after_pt: 4.0,
+        line_height_ratio,
+        keep_with_next: false,
+        muted: false,
+    }
+}
+
+fn template_final_draft_rtl_block(paper_size: PaperSize, font_family: &str) -> TemplateDefinition {
+    let (page_width_mm, page_height_mm) = match paper_size {
+        PaperSize::A4 => (210.0, 297.0),
+        PaperSize::Letter => (215.9, 279.4),
+    };
+    let margin_top_mm = 25.0;
+    let margin_bottom_mm = 25.0;
+    let margin_inline_start_mm = 32.0;
+    let margin_inline_end_mm = 22.0;
+    let printable_w = page_width_mm - margin_inline_start_mm - margin_inline_end_mm;
+    let s = printable_w / 156.0;
+
+    let mut act_heading = base_style(14.0, 1.8);
+    act_heading.bold = true;
+    act_heading.underline = true;
+    act_heading.align = TextAlign::Center;
+    act_heading.space_before_pt = 14.0;
+    act_heading.space_after_pt = 10.0;
+    act_heading.keep_with_next = true;
+
+    let mut scene_heading = base_style(12.0, 1.8);
+    scene_heading.bold = true;
+    scene_heading.space_before_pt = 12.0;
+    scene_heading.space_after_pt = 5.5;
+    scene_heading.keep_with_next = true;
+
+    let mut action = base_style(12.0, 1.8);
+    action.space_before_pt = 4.0;
+    action.space_after_pt = 6.5;
+
+    let mut character = base_style(12.0, 1.8);
+    character.bold = true;
+    character.align = TextAlign::Center;
+    character.indent_start_mm = 52.0 * s;
+    character.indent_end_mm = 38.0 * s;
+    character.space_before_pt = 9.0;
+    character.space_after_pt = 2.0;
+    character.keep_with_next = true;
+
+    let mut parenthetical = base_style(12.0, 1.8);
+    parenthetical.indent_start_mm = 40.0 * s;
+    parenthetical.indent_end_mm = 36.0 * s;
+    parenthetical.space_before_pt = 1.0;
+    parenthetical.space_after_pt = 1.5;
+    parenthetical.keep_with_next = true;
+
+    let mut inline_parenthetical = base_style(10.5, 1.8);
+    inline_parenthetical.italic = true;
+    inline_parenthetical.muted = true;
+
+    let mut dialogue = base_style(12.0, 1.8);
+    dialogue.indent_start_mm = 28.0 * s;
+    dialogue.indent_end_mm = 28.0 * s;
+    dialogue.space_before_pt = 2.0;
+    dialogue.space_after_pt = 5.5;
+
+    let mut stage_direction = base_style(12.0, 1.8);
+    stage_direction.italic = true;
+    stage_direction.space_before_pt = 4.0;
+    stage_direction.space_after_pt = 6.5;
+
+    let mut transition = base_style(12.0, 1.8);
+    transition.bold = true;
+    transition.align = TextAlign::End;
+    transition.space_before_pt = 7.0;
+    transition.space_after_pt = 9.5;
+
+    let mut shot = base_style(12.0, 1.8);
+    shot.bold = true;
+    shot.space_before_pt = 9.5;
+    shot.space_after_pt = 5.0;
+    shot.keep_with_next = true;
+
+    TemplateDefinition {
+        id: "final_draft_rtl_block".to_string(),
+        name_fa: "قالب مدرن فیلمنامه".to_string(),
+        name_en: "Modern Screenplay (RTL)".to_string(),
+        is_builtin: true,
+        base_mode: ScriptMode::Screenplay,
+        paper_size,
+        default_direction: ScriptDirection::Rtl,
+        per_block_auto_dir: false,
+        page_width_mm,
+        page_height_mm,
+        margin_top_mm,
+        margin_bottom_mm,
+        margin_inline_start_mm,
+        margin_inline_end_mm,
+        default_font_family: font_family.to_string(),
+        default_latin_font_family: "IBM Plex Sans".to_string(),
+        dialogue_layout: DialogueLayout::StackedBlock,
+        speaker_column_mm: 0.0,
+        speaker_gutter_mm: 0.0,
+        speaker_suffix: String::new(),
+        auto_inline_parenthetical: false,
+        act_heading,
+        scene_heading,
+        action,
+        character,
+        parenthetical,
+        inline_parenthetical,
+        dialogue,
+        stage_direction,
+        transition,
+        shot,
+    }
+}
+
+fn template_iranian_classic_inline(paper_size: PaperSize, font_family: &str) -> TemplateDefinition {
+    let (page_width_mm, page_height_mm) = match paper_size {
+        PaperSize::A4 => (210.0, 297.0),
+        PaperSize::Letter => (215.9, 279.4),
+    };
+    let margin_top_mm = 25.0;
+    let margin_bottom_mm = 25.0;
+    let margin_inline_start_mm = 32.0;
+    let margin_inline_end_mm = 22.0;
+    let printable_w = page_width_mm - margin_inline_start_mm - margin_inline_end_mm;
+    let speaker_w = 34.0;
+    let gutter_w = 4.0;
+    let dial_start = speaker_w + gutter_w;
+
+    let mut act_heading = base_style(14.0, 1.8);
+    act_heading.bold = true;
+    act_heading.underline = true;
+    act_heading.align = TextAlign::Center;
+    act_heading.space_before_pt = 14.0;
+    act_heading.space_after_pt = 10.0;
+    act_heading.keep_with_next = true;
+
+    let mut scene_heading = base_style(12.0, 1.8);
+    scene_heading.bold = true;
+    scene_heading.space_before_pt = 12.0;
+    scene_heading.space_after_pt = 5.5;
+    scene_heading.keep_with_next = true;
+
+    let mut action = base_style(12.0, 1.8);
+    action.space_before_pt = 4.0;
+    action.space_after_pt = 6.5;
+
+    let mut character = base_style(12.0, 1.8);
+    character.bold = true;
+    character.align = TextAlign::Start;
+    character.indent_start_mm = 0.0;
+    character.indent_end_mm = printable_w - speaker_w;
+    character.space_before_pt = 6.5;
+    character.space_after_pt = 2.0;
+    character.keep_with_next = true;
+
+    let mut parenthetical = base_style(12.0, 1.8);
+    parenthetical.indent_start_mm = dial_start;
+    parenthetical.indent_end_mm = 0.0;
+    parenthetical.space_before_pt = 1.0;
+    parenthetical.space_after_pt = 1.5;
+    parenthetical.keep_with_next = true;
+
+    let mut inline_parenthetical = base_style(10.5, 1.8);
+    inline_parenthetical.italic = true;
+    inline_parenthetical.muted = true;
+
+    let mut dialogue = base_style(12.0, 1.8);
+    dialogue.indent_start_mm = dial_start;
+    dialogue.indent_end_mm = 0.0;
+    dialogue.space_before_pt = 0.0;
+    dialogue.space_after_pt = 5.5;
+
+    let mut stage_direction = base_style(12.0, 1.8);
+    stage_direction.italic = true;
+    stage_direction.indent_start_mm = 8.0;
+    stage_direction.indent_end_mm = 8.0;
+    stage_direction.space_before_pt = 4.0;
+    stage_direction.space_after_pt = 6.5;
+
+    let mut transition = base_style(12.0, 1.8);
+    transition.bold = true;
+    transition.align = TextAlign::End;
+    transition.space_before_pt = 7.0;
+    transition.space_after_pt = 9.5;
+
+    let mut shot = base_style(12.0, 1.8);
+    shot.bold = true;
+    shot.space_before_pt = 9.5;
+    shot.space_after_pt = 5.0;
+    shot.keep_with_next = true;
+
+    TemplateDefinition {
+        id: "iranian_classic_inline".to_string(),
+        name_fa: "قالب کلاسیک ایرانی (خانه سینما)".to_string(),
+        name_en: "Iranian Classic Inline".to_string(),
+        is_builtin: true,
+        base_mode: ScriptMode::StagePlay,
+        paper_size,
+        default_direction: ScriptDirection::Rtl,
+        per_block_auto_dir: false,
+        page_width_mm,
+        page_height_mm,
+        margin_top_mm,
+        margin_bottom_mm,
+        margin_inline_start_mm,
+        margin_inline_end_mm,
+        default_font_family: font_family.to_string(),
+        default_latin_font_family: "IBM Plex Sans".to_string(),
+        dialogue_layout: DialogueLayout::InlineHangingColumn,
+        speaker_column_mm: speaker_w,
+        speaker_gutter_mm: gutter_w,
+        speaker_suffix: ":".to_string(),
+        auto_inline_parenthetical: true,
+        act_heading,
+        scene_heading,
+        action,
+        character,
+        parenthetical,
+        inline_parenthetical,
+        dialogue,
+        stage_direction,
+        transition,
+        shot,
+    }
+}
+
+fn template_moscow_stage_play() -> TemplateDefinition {
+    let page_width_mm = 210.0;
+    let page_height_mm = 297.0;
+    let margin = 25.0;
+    let printable_w = page_width_mm - margin - margin;
+    let speaker_w = 26.0;
+    let gutter_w = 5.0;
+    let dial_start = speaker_w + gutter_w;
+
+    let mut act_heading = base_style(16.0, 1.6);
+    act_heading.bold = true;
+    act_heading.align = TextAlign::Center;
+    act_heading.space_before_pt = 18.0;
+    act_heading.space_after_pt = 12.0;
+    act_heading.keep_with_next = true;
+
+    let mut scene_heading = base_style(16.0, 1.6);
+    scene_heading.bold = true;
+    scene_heading.align = TextAlign::Start;
+    scene_heading.space_before_pt = 18.0;
+    scene_heading.space_after_pt = 10.0;
+    scene_heading.keep_with_next = true;
+
+    let mut action = base_style(11.0, 1.75);
+    action.space_before_pt = 4.0;
+    action.space_after_pt = 6.0;
+
+    let mut character = base_style(12.0, 1.75);
+    character.bold = false;
+    character.align = TextAlign::Start;
+    character.indent_start_mm = 0.0;
+    character.indent_end_mm = printable_w - speaker_w;
+    character.space_before_pt = 0.0;
+    character.space_after_pt = 2.0;
+    character.keep_with_next = true;
+
+    let mut parenthetical = base_style(9.5, 1.6);
+    parenthetical.italic = true;
+    parenthetical.indent_start_mm = dial_start;
+    parenthetical.indent_end_mm = 0.0;
+    parenthetical.space_before_pt = 1.0;
+    parenthetical.space_after_pt = 2.0;
+    parenthetical.keep_with_next = true;
+
+    let mut inline_parenthetical = base_style(9.5, 1.75);
+    inline_parenthetical.italic = true;
+    inline_parenthetical.muted = true;
+
+    let mut dialogue = base_style(12.0, 1.75);
+    dialogue.indent_start_mm = dial_start;
+    dialogue.indent_end_mm = 0.0;
+    dialogue.space_before_pt = 0.0;
+    dialogue.space_after_pt = 6.0;
+
+    let mut stage_direction = base_style(9.5, 1.65);
+    stage_direction.italic = true;
+    stage_direction.indent_start_mm = 20.0;
+    stage_direction.indent_end_mm = 0.0;
+    stage_direction.space_before_pt = 6.0;
+    stage_direction.space_after_pt = 6.0;
+
+    let mut transition = base_style(11.0, 1.75);
+    transition.bold = true;
+    transition.align = TextAlign::End;
+    transition.space_before_pt = 8.0;
+    transition.space_after_pt = 8.0;
+
+    let mut shot = base_style(12.0, 1.75);
+    shot.bold = true;
+    shot.keep_with_next = true;
+
+    TemplateDefinition {
+        id: "moscow_stage_play".to_string(),
+        name_fa: "نمایشنامه مسکو (بی‌لوتوس)".to_string(),
+        name_en: "Moscow Stage Play (B Lotus)".to_string(),
+        is_builtin: true,
+        base_mode: ScriptMode::StagePlay,
+        paper_size: PaperSize::A4,
+        default_direction: ScriptDirection::Rtl,
+        per_block_auto_dir: false,
+        page_width_mm,
+        page_height_mm,
+        margin_top_mm: margin,
+        margin_bottom_mm: margin,
+        margin_inline_start_mm: margin,
+        margin_inline_end_mm: margin,
+        default_font_family: "B Lotus".to_string(),
+        default_latin_font_family: "IBM Plex Sans".to_string(),
+        dialogue_layout: DialogueLayout::InlineHangingColumn,
+        speaker_column_mm: speaker_w,
+        speaker_gutter_mm: gutter_w,
+        speaker_suffix: String::new(),
+        auto_inline_parenthetical: true,
+        act_heading,
+        scene_heading,
+        action,
+        character,
+        parenthetical,
+        inline_parenthetical,
+        dialogue,
+        stage_direction,
+        transition,
+        shot,
+    }
+}
+
+fn template_documentary_multilingual() -> TemplateDefinition {
+    let page_width_mm = 210.0;
+    let page_height_mm = 297.0;
+    let margin = 25.0;
+    let printable_w = page_width_mm - margin - margin;
+    let speaker_w = 28.0;
+    let gutter_w = 5.0;
+    let dial_start = speaker_w + gutter_w;
+
+    let mut act_heading = base_style(16.0, 1.6);
+    act_heading.bold = true;
+    act_heading.align = TextAlign::Center;
+    act_heading.space_before_pt = 18.0;
+    act_heading.space_after_pt = 12.0;
+    act_heading.keep_with_next = true;
+
+    let mut scene_heading = base_style(16.0, 1.6);
+    scene_heading.bold = true;
+    scene_heading.align = TextAlign::Start;
+    scene_heading.space_before_pt = 18.0;
+    scene_heading.space_after_pt = 10.0;
+    scene_heading.keep_with_next = true;
+
+    let mut action = base_style(11.0, 1.75);
+    action.space_before_pt = 4.0;
+    action.space_after_pt = 6.0;
+
+    let mut character = base_style(12.0, 1.75);
+    character.bold = true;
+    character.align = TextAlign::Start;
+    character.indent_start_mm = 0.0;
+    character.indent_end_mm = printable_w - speaker_w;
+    character.space_before_pt = 0.0;
+    character.space_after_pt = 2.0;
+    character.keep_with_next = true;
+
+    let mut parenthetical = base_style(9.0, 1.6);
+    parenthetical.italic = true;
+    parenthetical.indent_start_mm = dial_start;
+    parenthetical.indent_end_mm = 0.0;
+    parenthetical.space_before_pt = 1.0;
+    parenthetical.space_after_pt = 2.0;
+    parenthetical.keep_with_next = true;
+
+    let mut inline_parenthetical = base_style(9.0, 1.75);
+    inline_parenthetical.italic = true;
+    inline_parenthetical.muted = true;
+
+    let mut dialogue = base_style(12.0, 1.75);
+    dialogue.indent_start_mm = dial_start;
+    dialogue.indent_end_mm = 0.0;
+    dialogue.space_before_pt = 0.0;
+    dialogue.space_after_pt = 6.0;
+
+    let mut stage_direction = base_style(9.5, 1.65);
+    stage_direction.italic = true;
+    stage_direction.indent_start_mm = 20.0;
+    stage_direction.indent_end_mm = 0.0;
+    stage_direction.space_before_pt = 6.0;
+    stage_direction.space_after_pt = 6.0;
+
+    let mut transition = base_style(11.0, 1.75);
+    transition.bold = true;
+    transition.align = TextAlign::End;
+    transition.space_before_pt = 8.0;
+    transition.space_after_pt = 8.0;
+
+    let mut shot = base_style(12.0, 1.75);
+    shot.bold = true;
+    shot.keep_with_next = true;
+
+    TemplateDefinition {
+        id: "documentary_multilingual".to_string(),
+        name_fa: "نمایشنامه مستند (چندزبانه)".to_string(),
+        name_en: "The Documentary (Multilingual)".to_string(),
+        is_builtin: true,
+        base_mode: ScriptMode::StagePlay,
+        paper_size: PaperSize::A4,
+        default_direction: ScriptDirection::Rtl,
+        per_block_auto_dir: true,
+        page_width_mm,
+        page_height_mm,
+        margin_top_mm: margin,
+        margin_bottom_mm: margin,
+        margin_inline_start_mm: margin,
+        margin_inline_end_mm: margin,
+        default_font_family: "B Lotus".to_string(),
+        default_latin_font_family: "Calibri".to_string(),
+        dialogue_layout: DialogueLayout::InlineHangingColumn,
+        speaker_column_mm: speaker_w,
+        speaker_gutter_mm: gutter_w,
+        speaker_suffix: String::new(),
+        auto_inline_parenthetical: true,
+        act_heading,
+        scene_heading,
+        action,
+        character,
+        parenthetical,
+        inline_parenthetical,
+        dialogue,
+        stage_direction,
+        transition,
+        shot,
+    }
+}
+
+pub fn builtin_templates() -> Vec<TemplateDefinition> {
+    vec![
+        template_final_draft_rtl_block(PaperSize::A4, "Vazirmatn"),
+        template_iranian_classic_inline(PaperSize::A4, "Parastoo"),
+        template_moscow_stage_play(),
+        template_documentary_multilingual(),
+    ]
+}
+
+impl TemplateDefinition {
+    pub fn builtin_by_id(id: &str) -> Option<Self> {
+        builtin_templates().into_iter().find(|t| t.id == id)
+    }
+
+    pub fn style_for_kind(&self, kind: ElementKind) -> &ElementStyleSpec {
+        match kind {
+            ElementKind::ActHeading => &self.act_heading,
+            ElementKind::SceneHeading => &self.scene_heading,
+            ElementKind::Action => &self.action,
+            ElementKind::Character => &self.character,
+            ElementKind::Parenthetical => &self.parenthetical,
+            ElementKind::Dialogue | ElementKind::DualDialogue => &self.dialogue,
+            ElementKind::StageDirection => &self.stage_direction,
+            ElementKind::Transition => &self.transition,
+            ElementKind::Shot => &self.shot,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -143,118 +828,68 @@ pub struct LayoutPreset {
 
 impl LayoutPreset {
     pub fn for_layout(style: LayoutStyle, paper_size: PaperSize) -> Self {
-        let (page_width_mm, page_height_mm, lines_per_page) = match paper_size {
-            PaperSize::A4 => (210.0, 297.0, 32),
-            PaperSize::Letter => (215.9, 279.4, 30),
+        let tpl = match style {
+            LayoutStyle::FinalDraftRtlBlock => template_final_draft_rtl_block(paper_size, "Vazirmatn"),
+            LayoutStyle::IranianClassicInline => template_iranian_classic_inline(paper_size, "Parastoo"),
         };
-        let margin_top_mm = 25.0;
-        let margin_bottom_mm = 25.0;
-        let margin_inline_start_mm = 32.0;
-        let margin_inline_end_mm = 22.0;
-        let printable_width_mm = page_width_mm - margin_inline_start_mm - margin_inline_end_mm;
+        Self::from_template(&tpl)
+    }
 
-        let full = ElementGeometry {
-            inset_start_mm: 0.0,
-            inset_end_mm: 0.0,
-            width_mm: printable_width_mm,
-            align: TextAlign::Start,
-            bold: false,
+    pub fn from_template(tpl: &TemplateDefinition) -> Self {
+        let style = match tpl.dialogue_layout {
+            DialogueLayout::StackedBlock => LayoutStyle::FinalDraftRtlBlock,
+            DialogueLayout::InlineHangingColumn => LayoutStyle::IranianClassicInline,
         };
-        let scene_heading = ElementGeometry { bold: true, ..full };
-        let transition = ElementGeometry {
-            align: TextAlign::End,
-            ..full
+        let printable_width_mm =
+            (tpl.page_width_mm - tpl.margin_inline_start_mm - tpl.margin_inline_end_mm).max(40.0);
+        let lines_per_page = match tpl.paper_size {
+            PaperSize::A4 => 32,
+            PaperSize::Letter => 30,
         };
 
-        let (speaker_column_mm, speaker_gutter_mm, character, parenthetical, dialogue, stage_direction) =
-            match style {
-                LayoutStyle::FinalDraftRtlBlock => {
-                    let s = printable_width_mm / 156.0;
-                    let character = ElementGeometry {
-                        inset_start_mm: 52.0 * s,
-                        inset_end_mm: 38.0 * s,
-                        width_mm: 66.0 * s,
-                        align: TextAlign::Center,
-                        bold: true,
-                    };
-                    let parenthetical = ElementGeometry {
-                        inset_start_mm: 40.0 * s,
-                        inset_end_mm: 36.0 * s,
-                        width_mm: 80.0 * s,
-                        align: TextAlign::Start,
-                        bold: false,
-                    };
-                    let dialogue = ElementGeometry {
-                        inset_start_mm: 28.0 * s,
-                        inset_end_mm: 28.0 * s,
-                        width_mm: 100.0 * s,
-                        align: TextAlign::Start,
-                        bold: false,
-                    };
-                    (None, None, character, parenthetical, dialogue, full)
-                }
-                LayoutStyle::IranianClassicInline => {
-                    let speaker_w = 34.0;
-                    let gutter_w = 4.0;
-                    let dialogue_start = speaker_w + gutter_w;
-                    let dialogue_w = printable_width_mm - dialogue_start;
-                    let character = ElementGeometry {
-                        inset_start_mm: 0.0,
-                        inset_end_mm: printable_width_mm - speaker_w,
-                        width_mm: speaker_w,
-                        align: TextAlign::Start,
-                        bold: true,
-                    };
-                    let dialogue = ElementGeometry {
-                        inset_start_mm: dialogue_start,
-                        inset_end_mm: 0.0,
-                        width_mm: dialogue_w,
-                        align: TextAlign::Start,
-                        bold: false,
-                    };
-                    let parenthetical = dialogue;
-                    let stage_direction = ElementGeometry {
-                        inset_start_mm: 8.0,
-                        inset_end_mm: 8.0,
-                        width_mm: printable_width_mm - 16.0,
-                        align: TextAlign::Start,
-                        bold: false,
-                    };
-                    (
-                        Some(speaker_w),
-                        Some(gutter_w),
-                        character,
-                        parenthetical,
-                        dialogue,
-                        stage_direction,
-                    )
-                }
-            };
+        let to_geom = |spec: &ElementStyleSpec| ElementGeometry {
+            inset_start_mm: spec.indent_start_mm,
+            inset_end_mm: spec.indent_end_mm,
+            width_mm: (printable_width_mm - spec.indent_start_mm - spec.indent_end_mm).max(16.0),
+            align: spec.align,
+            bold: spec.bold,
+        };
+
+        let (speaker_column_mm, speaker_gutter_mm) = match tpl.dialogue_layout {
+            DialogueLayout::InlineHangingColumn if tpl.speaker_column_mm > 0.0 => {
+                (Some(tpl.speaker_column_mm), Some(tpl.speaker_gutter_mm))
+            }
+            _ => (None, None),
+        };
+
+        let body_font_pt = tpl.dialogue.font_size_pt.max(8.0);
+        let line_height_ratio = tpl.dialogue.line_height_ratio.max(1.0);
+        let line_height_mm = (body_font_pt * 0.352_778 * line_height_ratio).max(5.5);
 
         Self {
             style,
-            paper_size,
-            page_width_mm,
-            page_height_mm,
-            margin_top_mm,
-            margin_bottom_mm,
-            margin_inline_start_mm,
-            margin_inline_end_mm,
+            paper_size: tpl.paper_size,
+            page_width_mm: tpl.page_width_mm,
+            page_height_mm: tpl.page_height_mm,
+            margin_top_mm: tpl.margin_top_mm,
+            margin_bottom_mm: tpl.margin_bottom_mm,
+            margin_inline_start_mm: tpl.margin_inline_start_mm,
+            margin_inline_end_mm: tpl.margin_inline_end_mm,
             printable_width_mm,
-            body_font_pt: 12.0,
-            line_height_ratio: 1.8,
-            line_height_mm: 7.6,
+            body_font_pt,
+            line_height_ratio,
+            line_height_mm,
             lines_per_page,
             keep_with_next_min_lines: 2,
             speaker_column_mm,
             speaker_gutter_mm,
-            scene_heading,
-            action: full,
-            character,
-            parenthetical,
-            dialogue,
-            stage_direction,
-            transition,
+            scene_heading: to_geom(&tpl.scene_heading),
+            action: to_geom(&tpl.action),
+            character: to_geom(&tpl.character),
+            parenthetical: to_geom(&tpl.parenthetical),
+            dialogue: to_geom(&tpl.dialogue),
+            stage_direction: to_geom(&tpl.stage_direction),
+            transition: to_geom(&tpl.transition),
         }
     }
 }
@@ -268,6 +903,10 @@ pub struct ScriptBlock {
     pub synopsis: Option<String>,
     pub color_tag: Option<String>,
     pub dual_columns: Option<Box<(Vec<ScriptBlock>, Vec<ScriptBlock>)>>,
+    #[serde(default)]
+    pub dir: Option<BlockDirection>,
+    #[serde(default)]
+    pub spans: Option<Vec<TextSpan>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -291,6 +930,10 @@ pub struct TitlePage {
     pub contact: Option<String>,
     pub draft_date: Option<String>,
     pub copyright_note: Option<String>,
+    #[serde(default)]
+    pub cast_list: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -305,6 +948,81 @@ pub struct ScriptDocument {
     pub blocks: Vec<ScriptBlock>,
     pub beats: Vec<BeatCard>,
     pub custom_smart_type: Vec<(String, String)>,
+    #[serde(default)]
+    pub script_direction: ScriptDirection,
+    #[serde(default = "default_template_id")]
+    pub template_id: String,
+    #[serde(default)]
+    pub custom_template: Option<TemplateDefinition>,
+}
+
+fn is_rtl_strong_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0590}'..='\u{08FF}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}'
+    )
+}
+
+fn detect_text_direction(text: &str, fallback: ScriptDirection) -> ScriptDirection {
+    for c in text.chars() {
+        if is_rtl_strong_char(c) {
+            return ScriptDirection::Rtl;
+        }
+        if c.is_ascii_alphabetic() || (c.is_alphabetic() && !is_rtl_strong_char(c)) {
+            return ScriptDirection::Ltr;
+        }
+    }
+    fallback
+}
+
+impl ScriptDocument {
+    pub fn effective_template(&self) -> TemplateDefinition {
+        if let Some(ref custom) = self.custom_template {
+            return custom.clone();
+        }
+        if let Some(tpl) = TemplateDefinition::builtin_by_id(&self.template_id) {
+            if self.template_id == "final_draft_rtl_block" && self.paper_size != tpl.paper_size {
+                return template_final_draft_rtl_block(
+                    self.paper_size,
+                    font_family_name(&self.font_preset),
+                );
+            }
+            if self.template_id == "iranian_classic_inline" && self.paper_size != tpl.paper_size {
+                return template_iranian_classic_inline(
+                    self.paper_size,
+                    font_family_name(&self.font_preset),
+                );
+            }
+            return tpl;
+        }
+        let font = font_family_name(&self.font_preset);
+        match self.layout_style {
+            LayoutStyle::FinalDraftRtlBlock => {
+                template_final_draft_rtl_block(self.paper_size, font)
+            }
+            LayoutStyle::IranianClassicInline => {
+                template_iranian_classic_inline(self.paper_size, font)
+            }
+        }
+    }
+
+    pub fn resolve_block_dir(
+        &self,
+        block: &ScriptBlock,
+        tpl: &TemplateDefinition,
+    ) -> ScriptDirection {
+        match block.dir {
+            Some(BlockDirection::Rtl) => ScriptDirection::Rtl,
+            Some(BlockDirection::Ltr) => ScriptDirection::Ltr,
+            None | Some(BlockDirection::Auto) => {
+                if tpl.per_block_auto_dir {
+                    detect_text_direction(&block.text, self.script_direction)
+                } else {
+                    self.script_direction
+                }
+            }
+        }
+    }
 }
 
 /// Generates a new UUID v4 string identifier for AST nodes and projects.
@@ -321,6 +1039,8 @@ fn make_block(id: &str, kind: ElementKind, text: &str) -> ScriptBlock {
         synopsis: None,
         color_tag: None,
         dual_columns: None,
+        dir: None,
+        spans: None,
     }
 }
 
@@ -345,6 +1065,8 @@ pub fn blank_document(mode: ScriptMode, layout_style: LayoutStyle) -> ScriptDocu
             contact: None,
             draft_date: None,
             copyright_note: None,
+            cast_list: None,
+            notes: None,
         },
         blocks: vec![ScriptBlock {
             id: new_id(),
@@ -354,9 +1076,14 @@ pub fn blank_document(mode: ScriptMode, layout_style: LayoutStyle) -> ScriptDocu
             synopsis: None,
             color_tag: None,
             dual_columns: None,
+            dir: None,
+            spans: None,
         }],
         beats: vec![],
         custom_smart_type: vec![],
+        script_direction: ScriptDirection::Rtl,
+        template_id: default_template_id_for_layout(layout_style).to_string(),
+        custom_template: None,
     }
 }
 
@@ -394,6 +1121,8 @@ pub fn starter_screenplay() -> ScriptDocument {
                 make_block("sp-dual-1-b2", ElementKind::Dialogue, "چاره دیگری نداشتم؛ فقط گوش کن."),
             ],
         ))),
+        dir: None,
+        spans: None,
     };
 
     ScriptDocument {
@@ -411,6 +1140,8 @@ pub fn starter_screenplay() -> ScriptDocument {
             contact: Some("دفتر تولید فیلمنامه، تهران".to_string()),
             draft_date: Some("زمستان ۱۴۰۵".to_string()),
             copyright_note: Some("نسخه نخست — تمام حقوق محفوظ است.".to_string()),
+            cast_list: None,
+            notes: None,
         },
         blocks: vec![
             s1,
@@ -493,6 +1224,9 @@ pub fn starter_screenplay() -> ScriptDocument {
             ("character".to_string(), "آرش".to_string()),
             ("location".to_string(), "کافه نادری".to_string()),
         ],
+        script_direction: ScriptDirection::Rtl,
+        template_id: default_template_id_for_layout(LayoutStyle::FinalDraftRtlBlock).to_string(),
+        custom_template: None,
     }
 }
 
@@ -523,6 +1257,8 @@ pub fn starter_stage_play() -> ScriptDocument {
             contact: Some("کارگاه نمایش شهر، تهران".to_string()),
             draft_date: Some("پاییز ۱۴۰۵".to_string()),
             copyright_note: Some("ویرایش اجرایی برای صحنه.".to_string()),
+            cast_list: None,
+            notes: None,
         },
         blocks: vec![
             make_block("st-act-1", ElementKind::ActHeading, "پرده اول"),
@@ -585,6 +1321,9 @@ pub fn starter_stage_play() -> ScriptDocument {
             ("character".to_string(), "مینا".to_string()),
             ("character".to_string(), "مهدی".to_string()),
         ],
+        script_direction: ScriptDirection::Rtl,
+        template_id: default_template_id_for_layout(LayoutStyle::IranianClassicInline).to_string(),
+        custom_template: None,
     }
 }
 
@@ -667,6 +1406,61 @@ mod tests {
     }
 
     #[test]
+    fn builtin_templates_match_exact_specs() {
+        let all = builtin_templates();
+        assert_eq!(all.len(), 4);
+
+        let fd = TemplateDefinition::builtin_by_id("final_draft_rtl_block").unwrap();
+        assert_eq!(fd.dialogue_layout, DialogueLayout::StackedBlock);
+        assert_eq!(fd.default_font_family, "Vazirmatn");
+        assert!(!fd.per_block_auto_dir);
+        assert!(!fd.auto_inline_parenthetical);
+
+        let ir = TemplateDefinition::builtin_by_id("iranian_classic_inline").unwrap();
+        assert_eq!(ir.dialogue_layout, DialogueLayout::InlineHangingColumn);
+        assert_eq!(ir.default_font_family, "Parastoo");
+        assert_eq!(ir.speaker_column_mm, 34.0);
+        assert_eq!(ir.speaker_gutter_mm, 4.0);
+        assert_eq!(ir.speaker_suffix, ":");
+        assert!(ir.character.bold);
+        assert!(ir.auto_inline_parenthetical);
+
+        let moscow = TemplateDefinition::builtin_by_id("moscow_stage_play").unwrap();
+        assert_eq!(moscow.base_mode, ScriptMode::StagePlay);
+        assert_eq!(moscow.default_font_family, "B Lotus");
+        assert_eq!(moscow.default_latin_font_family, "IBM Plex Sans");
+        assert!(!moscow.per_block_auto_dir);
+        assert!(!moscow.character.bold);
+        assert!(approx_eq(moscow.speaker_column_mm, 26.0));
+        assert!(approx_eq(moscow.speaker_gutter_mm, 5.0));
+        assert_eq!(moscow.speaker_suffix, "");
+        assert!(approx_eq(moscow.dialogue.indent_start_mm, 31.0));
+        assert!(approx_eq(moscow.dialogue.line_height_ratio, 1.75));
+        assert!(approx_eq(moscow.dialogue.space_after_pt, 6.0));
+        assert!(approx_eq(moscow.inline_parenthetical.font_size_pt, 9.5));
+        assert!(moscow.inline_parenthetical.italic);
+        assert!(approx_eq(moscow.stage_direction.indent_start_mm, 20.0));
+        assert!(approx_eq(moscow.stage_direction.font_size_pt, 9.5));
+        assert!(moscow.stage_direction.italic);
+        assert!(approx_eq(moscow.scene_heading.font_size_pt, 16.0));
+        assert!(moscow.scene_heading.bold);
+
+        let docu = TemplateDefinition::builtin_by_id("documentary_multilingual").unwrap();
+        assert_eq!(docu.base_mode, ScriptMode::StagePlay);
+        assert!(docu.per_block_auto_dir);
+        assert_eq!(docu.default_font_family, "B Lotus");
+        assert_eq!(docu.default_latin_font_family, "Calibri");
+        assert!(docu.character.bold);
+        assert!(approx_eq(docu.speaker_column_mm, 28.0));
+        assert!(approx_eq(docu.speaker_gutter_mm, 5.0));
+        assert_eq!(docu.speaker_suffix, "");
+        assert!(approx_eq(docu.dialogue.indent_start_mm, 33.0));
+        assert!(approx_eq(docu.inline_parenthetical.font_size_pt, 9.0));
+        assert!(approx_eq(docu.stage_direction.indent_start_mm, 20.0));
+        assert!(approx_eq(docu.scene_heading.font_size_pt, 16.0));
+    }
+
+    #[test]
     fn script_document_json_round_trip() {
         let doc = ScriptDocument {
             id: "doc-1".into(),
@@ -683,6 +1477,8 @@ mod tests {
                 contact: Some("info@example.ir".into()),
                 draft_date: Some("2026-12-22".into()),
                 copyright_note: None,
+                cast_list: Some("سارا، رضا".into()),
+                notes: Some("یادداشت صحنه".into()),
             },
             blocks: vec![
                 ScriptBlock {
@@ -693,6 +1489,11 @@ mod tests {
                     synopsis: Some("آغاز دیدار".into()),
                     color_tag: Some("brass".into()),
                     dual_columns: None,
+                    dir: Some(BlockDirection::Rtl),
+                    spans: Some(vec![TextSpan {
+                        text: "داخلی. کافه نادری - شب".into(),
+                        marks: vec![InlineMark::Bold],
+                    }]),
                 },
                 ScriptBlock {
                     id: "b2".into(),
@@ -710,6 +1511,8 @@ mod tests {
                             synopsis: None,
                             color_tag: None,
                             dual_columns: None,
+                            dir: None,
+                            spans: None,
                         }],
                         vec![ScriptBlock {
                             id: "b2r".into(),
@@ -719,8 +1522,12 @@ mod tests {
                             synopsis: None,
                             color_tag: None,
                             dual_columns: None,
+                            dir: None,
+                            spans: None,
                         }],
                     ))),
+                    dir: None,
+                    spans: None,
                 },
             ],
             beats: vec![BeatCard {
@@ -734,6 +1541,9 @@ mod tests {
                 linked_scene_id: Some("b1".into()),
             }],
             custom_smart_type: vec![("character".into(), "کافه چی".into())],
+            script_direction: ScriptDirection::Rtl,
+            template_id: "iranian_classic_inline".into(),
+            custom_template: None,
         };
 
         let json = serde_json::to_string(&doc).expect("serialize");

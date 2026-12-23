@@ -222,6 +222,8 @@ export interface Messages {
   tpContact: string;
   tpDraftDate: string;
   tpCopyright: string;
+  tpCastList: string;
+  tpNotes: string;
   tpTitleRequired: string;
   tpSavedToast: string;
   errorSummaryHeading: string;
@@ -254,6 +256,146 @@ export interface Messages {
   confirmRestorePrompt: string;
   snapshotRestoredToast: string;
   snapshotManualCreatedToast: string;
+  // Phase 6 — TopMenuBar & Studio Menus
+  menuBarLabel: string;
+  menuFile: string;
+  menuEdit: string;
+  menuView: string;
+  menuInsert: string;
+  menuFormat: string;
+  menuDocument: string;
+  menuTools: string;
+  menuHelp: string;
+  newFromTemplate: string;
+  saveAs: string;
+  quickPdf: string;
+  undo: string;
+  redo: string;
+  cut: string;
+  copy: string;
+  paste: string;
+  selectAll: string;
+  findAndReplace: string;
+  zoomLabel: string;
+  zoomIn: string;
+  zoomOut: string;
+  zoomReset: string;
+  themeLabel: string;
+  insertScene: string;
+  insertAct: string;
+  insertAction: string;
+  insertCharacter: string;
+  insertDialogue: string;
+  insertParenthetical: string;
+  insertStageDirection: string;
+  insertTransition: string;
+  insertShot: string;
+  insertDualDialogue: string;
+  castListTitlePage: string;
+  // Phase 6 — Inline Marks & Direction
+  bold: string;
+  italic: string;
+  underline: string;
+  highlight: string;
+  inlineParenthetical: string;
+  scriptDirection: string;
+  dirRtl: string;
+  dirLtr: string;
+  dirAuto: string;
+  blockDirection: string;
+  // Phase 6 — Templates & Settings
+  settingsTitle: string;
+  templatesLabel: string;
+  settingsTabStyles: string;
+  settingsTabPage: string;
+  settingsTabTemplates: string;
+  settingsTabWriting: string;
+  elementStyleLabel: string;
+  unitCm: string;
+  unitMm: string;
+  fontFamily: string;
+  latinFontFamily: string;
+  fontSizePt: string;
+  alignment: string;
+  alignStart: string;
+  alignCenter: string;
+  alignEnd: string;
+  alignJustify: string;
+  indentStart: string;
+  indentEnd: string;
+  spaceBefore: string;
+  spaceAfter: string;
+  lineHeight: string;
+  keepWithNext: string;
+  paperSize: string;
+  margins: string;
+  marginTop: string;
+  marginBottom: string;
+  marginStart: string;
+  marginEnd: string;
+  dialogueLayout: string;
+  layoutStacked: string;
+  layoutHanging: string;
+  speakerColumnWidth: string;
+  speakerGutter: string;
+  speakerSuffix: string;
+  suffixNone: string;
+  suffixColon: string;
+  perBlockAutoDir: string;
+  autoInlineParen: string;
+  livePreview: string;
+  applyToDocument: string;
+  saveTemplateChanges: string;
+  saveAsNewTemplate: string;
+  newTemplateName: string;
+  duplicateTemplate: string;
+  deleteTemplate: string;
+  renameTemplate: string;
+  confirmDeleteTemplate: string;
+  resetToBuiltin: string;
+  exportTemplate: string;
+  importTemplate: string;
+  builtinBadge: string;
+  customBadge: string;
+  autoZwnj: string;
+  liveNormalize: string;
+  bundledFontsGroup: string;
+  systemFontsGroup: string;
+  templateDefaultOption: string;
+  templateAppliedToast: string;
+  templateSavedToast: string;
+  templateImportedToast: string;
+  templateImportError: string;
+  templateNameRequired: string;
+  // Phase 6 — Find & Replace
+  findPlaceholder: string;
+  replacePlaceholder: string;
+  findNext: string;
+  findPrev: string;
+  replaceOne: string;
+  replaceAll: string;
+  matchCountLabel: (current: number, total: number) => string;
+  // Phase 6 — SmartType Manager
+  smartTypeTitle: string;
+  smartTypeSubtitle: string;
+  smartTypePlaceholder: string;
+  smartTypeEmpty: string;
+  addEntry: string;
+  removeEntry: string;
+  categoryCharacter: string;
+  categoryLocation: string;
+  categoryTime: string;
+  categoryTransition: string;
+  // Phase 6 — Shortcuts & About
+  shortcutsTitle: string;
+  aboutTitle: string;
+  aboutDescription: string;
+  shortcutsGroupFile: string;
+  shortcutsGroupEdit: string;
+  shortcutsGroupNav: string;
+  shortcutsGroupFormat: string;
+  shortcutsGroupElements: string;
+  shortcutsGroupDirection: string;
 }
 
 export const MESSAGES: Record<Locale, Messages> = {
@@ -407,6 +549,8 @@ export const MESSAGES: Record<Locale, Messages> = {
     tpContact: "اطلاعات تماس",
     tpDraftDate: "تاریخ نسخه",
     tpCopyright: "یادداشت حقوقی",
+    tpCastList: "فهرست بازیگران / شخصیت‌ها",
+    tpNotes: "یادداشت‌های تولید",
     tpTitleRequired: "عنوان اثر نمی‌تواند خالی باشد.",
     tpSavedToast: "صفحه عنوان ذخیره شد.",
     errorSummaryHeading: "پیش از ذخیره، موارد زیر را اصلاح کنید:",
@@ -443,6 +587,146 @@ export const MESSAGES: Record<Locale, Messages> = {
     confirmRestorePrompt: "آیا این نسخه بازیابی شود؟ یک پشتیبان ایمنی از وضعیت فعلی ذخیره خواهد شد.",
     snapshotRestoredToast: "نسخه انتخاب‌شده بازیابی شد و پشتیبان ایمنی ذخیره گردید.",
     snapshotManualCreatedToast: "نسخه پشتیبان جدید ایجاد شد.",
+    menuBarLabel: "نوار منو",
+    menuFile: "فایل",
+    menuEdit: "ویرایش",
+    menuView: "نما",
+    menuInsert: "درج",
+    menuFormat: "قالب‌بندی",
+    menuDocument: "سند",
+    menuTools: "ابزارها",
+    menuHelp: "راهنما",
+    newFromTemplate: "سند جدید از قالب",
+    saveAs: "ذخیره با نام...",
+    quickPdf: "خروجی سریع PDF",
+    undo: "واگرد",
+    redo: "ازنو",
+    cut: "برش",
+    copy: "رونوشت",
+    paste: "چسباندن",
+    selectAll: "انتخاب همه",
+    findAndReplace: "جست‌وجو و جایگزینی",
+    zoomLabel: "بزرگ‌نمایی",
+    zoomIn: "بزرگ‌تر",
+    zoomOut: "کوچک‌تر",
+    zoomReset: "بازنشانی بزرگ‌نمایی",
+    themeLabel: "پوسته",
+    insertScene: "درج صحنه جدید",
+    insertAct: "درج پرده",
+    insertAction: "درج کنش",
+    insertCharacter: "درج شخصیت",
+    insertDialogue: "درج دیالوگ",
+    insertParenthetical: "درج توضیح داخل پرانتز",
+    insertStageDirection: "درج میزانسن",
+    insertTransition: "درج گذار",
+    insertShot: "درج نما",
+    insertDualDialogue: "دیالوگ همزمان",
+    castListTitlePage: "صفحه عنوان و فهرست بازیگران...",
+    bold: "توپر",
+    italic: "کج",
+    underline: "زیرخط",
+    highlight: "برجسته",
+    inlineParenthetical: "توضیح درون‌خطی",
+    scriptDirection: "جهت اصلی سند",
+    dirRtl: "راست‌به‌چپ (RTL)",
+    dirLtr: "چپ‌به‌راست (LTR)",
+    dirAuto: "خودکار",
+    blockDirection: "جهت بند",
+    settingsTitle: "تنظیمات و قالب‌ها",
+    templatesLabel: "قالب‌ها",
+    settingsTabStyles: "سبک بندها",
+    settingsTabPage: "صفحه و چیدمان",
+    settingsTabTemplates: "قالب‌ها",
+    settingsTabWriting: "نگارش و فارسی",
+    elementStyleLabel: "بند انتخاب‌شده",
+    unitCm: "سانتی‌متر (cm)",
+    unitMm: "میلی‌متر (mm)",
+    fontFamily: "فونت فارسی",
+    latinFontFamily: "فونت لاتین",
+    fontSizePt: "اندازه قلم (pt)",
+    alignment: "ترازبندی",
+    alignStart: "آغاز خط",
+    alignCenter: "وسط",
+    alignEnd: "پایان خط",
+    alignJustify: "هم‌تراز",
+    indentStart: "تورفتگی آغاز",
+    indentEnd: "تورفتگی پایان",
+    spaceBefore: "فاصله پیش از بند (pt)",
+    spaceAfter: "فاصله پس از بند (pt)",
+    lineHeight: "فاصله خطوط",
+    keepWithNext: "نگه‌داشتن با بند بعدی",
+    paperSize: "اندازه کاغذ",
+    margins: "حاشیه‌های صفحه",
+    marginTop: "حاشیه بالا",
+    marginBottom: "حاشیه پایین",
+    marginStart: "حاشیه آغاز",
+    marginEnd: "حاشیه پایان",
+    dialogueLayout: "چیدمان دیالوگ",
+    layoutStacked: "بلوکی (استاندارد)",
+    layoutHanging: "ستونی آویزان (کلاسیک ایرانی)",
+    speakerColumnWidth: "عرض ستون گوینده",
+    speakerGutter: "فاصله ستون گوینده",
+    speakerSuffix: "پسوند نام گوینده",
+    suffixNone: "بدون پسوند",
+    suffixColon: "دونقطه (:)",
+    perBlockAutoDir: "جهت خودکار برای هر بند",
+    autoInlineParen: "پرانتز درون‌خطی خودکار",
+    livePreview: "پیش‌نمایش زنده",
+    applyToDocument: "اعمال روی سند",
+    saveTemplateChanges: "ذخیره تغییرات قالب",
+    saveAsNewTemplate: "ذخیره به عنوان قالب جدید",
+    newTemplateName: "نام قالب جدید",
+    duplicateTemplate: "تکثیر به عنوان سفارشی",
+    deleteTemplate: "حذف قالب",
+    renameTemplate: "تغییر نام",
+    confirmDeleteTemplate: "این قالب سفارشی حذف شود؟",
+    resetToBuiltin: "بازگردانی به قالب پیش‌فرض",
+    exportTemplate: "خروجی قالب",
+    importTemplate: "درون‌ریزی قالب",
+    builtinBadge: "پیش‌فرض",
+    customBadge: "سفارشی",
+    autoZwnj: "درج خودکار نیم‌فاصله",
+    liveNormalize: "یکدست‌سازی زنده ی/ک و گیومه",
+    bundledFontsGroup: "فونت‌های درون‌ساخته",
+    systemFontsGroup: "فونت‌های سیستم",
+    templateDefaultOption: "پیش‌فرض قالب",
+    templateAppliedToast: "قالب روی سند اعمال شد.",
+    templateSavedToast: "قالب سفارشی ذخیره شد.",
+    templateImportedToast: "قالب با موفقیت درون‌ریزی شد.",
+    templateImportError: "پرونده قالب معتبر نیست.",
+    templateNameRequired: "لطفاً نام قالب را وارد کنید.",
+    findPlaceholder: "جست‌وجو در متن...",
+    replacePlaceholder: "جایگزینی با...",
+    findNext: "مورد بعدی",
+    findPrev: "مورد قبلی",
+    replaceOne: "جایگزینی",
+    replaceAll: "جایگزینی همه",
+    matchCountLabel: (current, total) =>
+      total === 0
+        ? "۰ مورد"
+        : current > 0
+        ? `${toPersianDigits(String(current))} از ${toPersianDigits(String(total))}`
+        : `${toPersianDigits(String(total))} مورد`,
+    smartTypeTitle: "مدیریت تایپ هوشمند",
+    smartTypeSubtitle: "فهرست پیشنهادهای سفارشی برای تکمیل خودکار در ویرایشگر را مدیریت کنید.",
+    smartTypePlaceholder: "افزودن عبارت جدید...",
+    smartTypeEmpty: "هنوز مورد سفارشی در این دسته ثبت نشده است.",
+    addEntry: "افزودن مورد",
+    removeEntry: "حذف مورد",
+    categoryCharacter: "شخصیت‌ها",
+    categoryLocation: "مکان‌ها",
+    categoryTime: "زمان روز",
+    categoryTransition: "گذارها",
+    shortcutsTitle: "کلیدهای میانبر",
+    aboutTitle: "درباره فارسی‌درفت",
+    aboutDescription:
+      "نسخه ۰.۱.۰ — ویرایشگر دوزبانه فیلمنامه و نمایشنامه با حروف‌چینی بومی فارسی (Typst PDF) و خروجی راست‌به‌چپ Word (DOCX).",
+    shortcutsGroupFile: "فایل",
+    shortcutsGroupEdit: "ویرایش",
+    shortcutsGroupNav: "ناوبری و نما",
+    shortcutsGroupFormat: "قالب‌بندی",
+    shortcutsGroupElements: "بندهای فیلمنامه",
+    shortcutsGroupDirection: "جهت متن و فارسی",
   },
   en: {
     appName: "Farsi Draft",
@@ -594,6 +878,8 @@ export const MESSAGES: Record<Locale, Messages> = {
     tpContact: "Contact",
     tpDraftDate: "Draft Date",
     tpCopyright: "Copyright Note",
+    tpCastList: "Cast List",
+    tpNotes: "Production Notes",
     tpTitleRequired: "Title cannot be empty.",
     tpSavedToast: "Title page saved.",
     errorSummaryHeading: "Fix the following before saving:",
@@ -630,5 +916,145 @@ export const MESSAGES: Record<Locale, Messages> = {
     confirmRestorePrompt: "Restore this snapshot? A safety snapshot of the current draft will be created first.",
     snapshotRestoredToast: "Snapshot restored (safety snapshot saved).",
     snapshotManualCreatedToast: "Manual snapshot created.",
+    menuBarLabel: "Menu bar",
+    menuFile: "File",
+    menuEdit: "Edit",
+    menuView: "View",
+    menuInsert: "Insert",
+    menuFormat: "Format",
+    menuDocument: "Document",
+    menuTools: "Tools",
+    menuHelp: "Help",
+    newFromTemplate: "New from Template",
+    saveAs: "Save As...",
+    quickPdf: "Quick PDF Export",
+    undo: "Undo",
+    redo: "Redo",
+    cut: "Cut",
+    copy: "Copy",
+    paste: "Paste",
+    selectAll: "Select All",
+    findAndReplace: "Find & Replace",
+    zoomLabel: "Zoom",
+    zoomIn: "Zoom In",
+    zoomOut: "Zoom Out",
+    zoomReset: "Reset Zoom",
+    themeLabel: "Theme",
+    insertScene: "Insert Scene",
+    insertAct: "Insert Act",
+    insertAction: "Insert Action",
+    insertCharacter: "Insert Character",
+    insertDialogue: "Insert Dialogue",
+    insertParenthetical: "Insert Parenthetical",
+    insertStageDirection: "Insert Stage Direction",
+    insertTransition: "Insert Transition",
+    insertShot: "Insert Shot",
+    insertDualDialogue: "Dual Dialogue",
+    castListTitlePage: "Title Page & Cast List...",
+    bold: "Bold",
+    italic: "Italic",
+    underline: "Underline",
+    highlight: "Highlight",
+    inlineParenthetical: "Inline Parenthetical",
+    scriptDirection: "Script Direction",
+    dirRtl: "Right-to-Left (RTL)",
+    dirLtr: "Left-to-Right (LTR)",
+    dirAuto: "Auto",
+    blockDirection: "Block Direction",
+    settingsTitle: "Settings & Templates",
+    templatesLabel: "Templates",
+    settingsTabStyles: "Element Styles",
+    settingsTabPage: "Page & Layout",
+    settingsTabTemplates: "Templates",
+    settingsTabWriting: "Writing & Persian",
+    elementStyleLabel: "Selected Element",
+    unitCm: "cm",
+    unitMm: "mm",
+    fontFamily: "Persian Font",
+    latinFontFamily: "Latin Font",
+    fontSizePt: "Font Size (pt)",
+    alignment: "Alignment",
+    alignStart: "Start",
+    alignCenter: "Center",
+    alignEnd: "End",
+    alignJustify: "Justify",
+    indentStart: "Start Indent",
+    indentEnd: "End Indent",
+    spaceBefore: "Space Before (pt)",
+    spaceAfter: "Space After (pt)",
+    lineHeight: "Line Height",
+    keepWithNext: "Keep with Next",
+    paperSize: "Paper Size",
+    margins: "Page Margins",
+    marginTop: "Top Margin",
+    marginBottom: "Bottom Margin",
+    marginStart: "Start Margin",
+    marginEnd: "End Margin",
+    dialogueLayout: "Dialogue Layout",
+    layoutStacked: "Stacked Block",
+    layoutHanging: "Hanging Speaker Column",
+    speakerColumnWidth: "Speaker Column Width",
+    speakerGutter: "Speaker Gutter",
+    speakerSuffix: "Speaker Suffix",
+    suffixNone: "None",
+    suffixColon: "Colon (:)",
+    perBlockAutoDir: "Per-block Auto Direction",
+    autoInlineParen: "Auto Inline Parenthetical",
+    livePreview: "Live Preview",
+    applyToDocument: "Apply to Document",
+    saveTemplateChanges: "Save Template Changes",
+    saveAsNewTemplate: "Save as New Template",
+    newTemplateName: "New Template Name",
+    duplicateTemplate: "Duplicate as Custom",
+    deleteTemplate: "Delete Template",
+    renameTemplate: "Rename",
+    confirmDeleteTemplate: "Delete this custom template?",
+    resetToBuiltin: "Reset to Built-in",
+    exportTemplate: "Export Template",
+    importTemplate: "Import Template",
+    builtinBadge: "Built-in",
+    customBadge: "Custom",
+    autoZwnj: "Auto-ZWNJ on Space",
+    liveNormalize: "Live Yeh/Kaf & Guillemet Normalization",
+    bundledFontsGroup: "Bundled Fonts",
+    systemFontsGroup: "System Fonts",
+    templateDefaultOption: "Template default",
+    templateAppliedToast: "Template applied to document.",
+    templateSavedToast: "Custom template saved.",
+    templateImportedToast: "Template imported.",
+    templateImportError: "Invalid template file.",
+    templateNameRequired: "Please enter a template name.",
+    findPlaceholder: "Find in script...",
+    replacePlaceholder: "Replace with...",
+    findNext: "Next Match",
+    findPrev: "Previous Match",
+    replaceOne: "Replace",
+    replaceAll: "Replace All",
+    matchCountLabel: (current, total) =>
+      total === 0
+        ? "0 matches"
+        : current > 0
+        ? `${current} of ${total}`
+        : `${total} match${total === 1 ? "" : "es"}`,
+    smartTypeTitle: "SmartType Manager",
+    smartTypeSubtitle: "Manage custom autocomplete entries used across your script.",
+    smartTypePlaceholder: "Add new entry...",
+    smartTypeEmpty: "No custom entries in this category yet.",
+    addEntry: "Add Entry",
+    removeEntry: "Remove Entry",
+    categoryCharacter: "Characters",
+    categoryLocation: "Locations",
+    categoryTime: "Time of Day",
+    categoryTransition: "Transitions",
+    shortcutsTitle: "Keyboard Shortcuts",
+    aboutTitle: "About Farsi Draft",
+    aboutDescription:
+      "v0.1.0 — Bilingual Persian/English screenwriting studio with offline Typst PDF and native RTL Word (DOCX) export.",
+    shortcutsGroupFile: "File",
+    shortcutsGroupEdit: "Edit",
+    shortcutsGroupNav: "Navigation & View",
+    shortcutsGroupFormat: "Formatting",
+    shortcutsGroupElements: "Script Elements",
+    shortcutsGroupDirection: "Direction & Persian",
   },
 };

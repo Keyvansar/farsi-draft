@@ -1,5 +1,6 @@
-//! Portable single-file `.fdrst` SQLite persistence with FIFO snapshots and pre-restore safety.
+//! Portable single-file `.fdrst` SQLite persistence with v1->v2 migration, FIFO snapshots, and pre-restore safety.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use chrono::Utc;
@@ -8,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::{
-    BeatCard, ElementKind, LayoutStyle, PaperSize, ScriptBlock, ScriptDocument, ScriptMode,
-    TitlePage,
+    default_template_id_for_layout, BeatCard, BlockDirection, ElementKind, LayoutStyle, PaperSize,
+    ScriptBlock, ScriptDirection, ScriptDocument, ScriptMode, TitlePage,
 };
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 pub const MAX_SNAPSHOTS: usize = 50;
 
 #[derive(Debug, thiserror::Error)]
@@ -72,7 +73,9 @@ impl ProjectStore {
                 path.display()
             )));
         }
-        Ok(Self { conn })
+        let store = Self { conn };
+        store.migrate_schema()?;
+        Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self, StorageError> {
@@ -80,6 +83,75 @@ impl ProjectStore {
         let store = Self { conn };
         store.init_schema()?;
         Ok(store)
+    }
+
+    fn table_columns(&self, table: &str) -> Result<HashSet<String>, StorageError> {
+        let sql = match table {
+            "project_meta" => "PRAGMA table_info(project_meta)",
+            "script_blocks" => "PRAGMA table_info(script_blocks)",
+            _ => {
+                return Err(StorageError::InvalidData(format!(
+                    "unsupported table for schema inspection: {table}"
+                )))
+            }
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        let mut cols = HashSet::new();
+        for row in rows {
+            cols.insert(row?);
+        }
+        Ok(cols)
+    }
+
+    fn migrate_schema(&self) -> Result<(), StorageError> {
+        let meta_cols = self.table_columns("project_meta")?;
+        if !meta_cols.contains("script_direction") {
+            self.conn.execute_batch(
+                "ALTER TABLE project_meta ADD COLUMN script_direction TEXT NOT NULL DEFAULT 'rtl';",
+            )?;
+        }
+        if !meta_cols.contains("template_id") {
+            self.conn.execute_batch(
+                "ALTER TABLE project_meta ADD COLUMN template_id TEXT NOT NULL DEFAULT 'final_draft_rtl_block';",
+            )?;
+        }
+        if !meta_cols.contains("template_json") {
+            self.conn
+                .execute_batch("ALTER TABLE project_meta ADD COLUMN template_json TEXT;")?;
+        }
+        if !meta_cols.contains("cast_list") {
+            self.conn
+                .execute_batch("ALTER TABLE project_meta ADD COLUMN cast_list TEXT;")?;
+        }
+        if !meta_cols.contains("notes") {
+            self.conn
+                .execute_batch("ALTER TABLE project_meta ADD COLUMN notes TEXT;")?;
+        }
+
+        let block_cols = self.table_columns("script_blocks")?;
+        if !block_cols.contains("dir") {
+            self.conn
+                .execute_batch("ALTER TABLE script_blocks ADD COLUMN dir TEXT;")?;
+        }
+        if !block_cols.contains("spans_json") {
+            self.conn
+                .execute_batch("ALTER TABLE script_blocks ADD COLUMN spans_json TEXT;")?;
+        }
+
+        self.conn.execute(
+            "UPDATE project_meta
+             SET template_id = CASE
+                 WHEN layout_style = 'iranian_classic_inline' AND template_id = 'final_draft_rtl_block'
+                 THEN 'iranian_classic_inline'
+                 ELSE template_id
+             END,
+             schema_version = ?1
+             WHERE id = 1 AND schema_version < ?1",
+            params![SCHEMA_VERSION],
+        )?;
+
+        Ok(())
     }
 
     fn init_schema(&self) -> Result<(), StorageError> {
@@ -103,7 +175,12 @@ impl ProjectStore {
                  contact TEXT,
                  draft_date TEXT,
                  copyright_note TEXT,
-                 updated_at_utc TEXT NOT NULL
+                 updated_at_utc TEXT NOT NULL,
+                 script_direction TEXT NOT NULL DEFAULT 'rtl',
+                 template_id TEXT NOT NULL DEFAULT 'final_draft_rtl_block',
+                 template_json TEXT,
+                 cast_list TEXT,
+                 notes TEXT
              );
 
              CREATE TABLE IF NOT EXISTS script_blocks (
@@ -114,7 +191,9 @@ impl ProjectStore {
                  scene_number TEXT,
                  synopsis TEXT,
                  color_tag TEXT,
-                 dual_json TEXT
+                 dual_json TEXT,
+                 dir TEXT,
+                 spans_json TEXT
              );
 
              CREATE TABLE IF NOT EXISTS beat_cards (
@@ -142,6 +221,7 @@ impl ProjectStore {
                  payload_json TEXT NOT NULL
              );",
         )?;
+        self.migrate_schema()?;
         Ok(())
     }
 
@@ -217,16 +297,23 @@ impl ProjectStore {
 
 fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(), StorageError> {
     let updated_at = Utc::now().to_rfc3339();
+    let template_json = doc
+        .custom_template
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
 
     tx.execute(
         "INSERT INTO project_meta (
              id, schema_version, doc_id, mode, layout_style, font_preset, paper_size,
              watermark_text, title, subtitle, author, adaptor_or_translator, contact,
-             draft_date, copyright_note, updated_at_utc
+             draft_date, copyright_note, updated_at_utc,
+             script_direction, template_id, template_json, cast_list, notes
          ) VALUES (
              1, ?1, ?2, ?3, ?4, ?5, ?6,
              ?7, ?8, ?9, ?10, ?11, ?12,
-             ?13, ?14, ?15
+             ?13, ?14, ?15,
+             ?16, ?17, ?18, ?19, ?20
          )
          ON CONFLICT(id) DO UPDATE SET
              schema_version = excluded.schema_version,
@@ -243,7 +330,12 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
              contact = excluded.contact,
              draft_date = excluded.draft_date,
              copyright_note = excluded.copyright_note,
-             updated_at_utc = excluded.updated_at_utc",
+             updated_at_utc = excluded.updated_at_utc,
+             script_direction = excluded.script_direction,
+             template_id = excluded.template_id,
+             template_json = excluded.template_json,
+             cast_list = excluded.cast_list,
+             notes = excluded.notes",
         params![
             SCHEMA_VERSION,
             doc.id,
@@ -260,6 +352,11 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
             doc.title_page.draft_date,
             doc.title_page.copyright_note,
             updated_at,
+            doc.script_direction.as_str(),
+            doc.template_id,
+            template_json,
+            doc.title_page.cast_list,
+            doc.title_page.notes,
         ],
     )?;
 
@@ -267,12 +364,19 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
     {
         let mut stmt = tx.prepare(
             "INSERT INTO script_blocks (
-                 position, id, kind, text, scene_number, synopsis, color_tag, dual_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 position, id, kind, text, scene_number, synopsis, color_tag, dual_json,
+                 dir, spans_json
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )?;
         for (pos, block) in doc.blocks.iter().enumerate() {
             let dual_json = block
                 .dual_columns
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?;
+            let dir_str = block.dir.map(|d| d.as_str().to_string());
+            let spans_json = block
+                .spans
                 .as_ref()
                 .map(serde_json::to_string)
                 .transpose()?;
@@ -285,6 +389,8 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
                 block.synopsis,
                 block.color_tag,
                 dual_json,
+                dir_str,
+                spans_json,
             ])?;
         }
     }
@@ -330,7 +436,8 @@ fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageErr
         .query_row(
             "SELECT doc_id, mode, layout_style, font_preset, paper_size, watermark_text,
                     title, subtitle, author, adaptor_or_translator, contact, draft_date,
-                    copyright_note
+                    copyright_note, script_direction, template_id, template_json,
+                    cast_list, notes
              FROM project_meta
              WHERE id = 1",
             [],
@@ -350,14 +457,30 @@ fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageErr
                         contact: row.get(10)?,
                         draft_date: row.get(11)?,
                         copyright_note: row.get(12)?,
+                        cast_list: row.get(16)?,
+                        notes: row.get(17)?,
                     },
+                    row.get::<_, String>(13)?,
+                    row.get::<_, String>(14)?,
+                    row.get::<_, Option<String>>(15)?,
                 ))
             },
         )
         .optional()?
         .ok_or_else(|| StorageError::NotFound("project_meta row not found".into()))?;
 
-    let (doc_id, mode_s, layout_s, font_preset, paper_s, watermark_text, title_page) = meta;
+    let (
+        doc_id,
+        mode_s,
+        layout_s,
+        font_preset,
+        paper_s,
+        watermark_text,
+        title_page,
+        dir_s,
+        template_id,
+        template_json,
+    ) = meta;
     let mode = ScriptMode::parse_str(&mode_s)
         .ok_or_else(|| StorageError::InvalidData(format!("unknown mode: {mode_s}")))?;
     let layout_style = LayoutStyle::parse_str(&layout_s).ok_or_else(|| {
@@ -365,11 +488,23 @@ fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageErr
     })?;
     let paper_size = PaperSize::parse_str(&paper_s)
         .ok_or_else(|| StorageError::InvalidData(format!("unknown paper_size: {paper_s}")))?;
+    let script_direction = ScriptDirection::parse_str(&dir_s).ok_or_else(|| {
+        StorageError::InvalidData(format!("unknown script_direction: {dir_s}"))
+    })?;
+    let template_id = if template_id.trim().is_empty() {
+        default_template_id_for_layout(layout_style).to_string()
+    } else {
+        template_id
+    };
+    let custom_template = template_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?;
 
     let mut blocks = Vec::new();
     {
         let mut stmt = conn.prepare(
-            "SELECT id, kind, text, scene_number, synopsis, color_tag, dual_json
+            "SELECT id, kind, text, scene_number, synopsis, color_tag, dual_json, dir, spans_json
              FROM script_blocks
              ORDER BY position ASC",
         )?;
@@ -382,12 +517,36 @@ fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageErr
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
             ))
         })?;
         for row in rows {
-            let (id, kind_s, text, scene_number, synopsis, color_tag, dual_json) = row?;
+            let (
+                id,
+                kind_s,
+                text,
+                scene_number,
+                synopsis,
+                color_tag,
+                dual_json,
+                block_dir_s,
+                spans_json,
+            ) = row?;
             let kind = kind_from_str(&kind_s)?;
             let dual_columns = dual_json
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?;
+            let dir = block_dir_s
+                .as_deref()
+                .map(|s| {
+                    BlockDirection::parse_str(s).ok_or_else(|| {
+                        StorageError::InvalidData(format!("unknown block dir: {s}"))
+                    })
+                })
+                .transpose()?;
+            let spans = spans_json
                 .as_deref()
                 .map(serde_json::from_str)
                 .transpose()?;
@@ -399,6 +558,8 @@ fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageErr
                 synopsis,
                 color_tag,
                 dual_columns,
+                dir,
+                spans,
             });
         }
     }
@@ -465,6 +626,9 @@ fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageErr
         blocks,
         beats,
         custom_smart_type,
+        script_direction,
+        template_id,
+        custom_template,
     })
 }
 
@@ -531,6 +695,7 @@ fn kind_from_str(s: &str) -> Result<ElementKind, StorageError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{InlineMark, TemplateDefinition, TextSpan};
 
     fn sample_doc() -> ScriptDocument {
         ScriptDocument {
@@ -548,6 +713,8 @@ mod tests {
                 contact: Some("contact@example.ir".into()),
                 draft_date: Some("2026-12-22".into()),
                 copyright_note: Some("© ۱۴۰۵".into()),
+                cast_list: None,
+                notes: None,
             },
             blocks: vec![
                 ScriptBlock {
@@ -558,6 +725,8 @@ mod tests {
                     synopsis: None,
                     color_tag: None,
                     dual_columns: None,
+                    dir: None,
+                    spans: None,
                 },
                 ScriptBlock {
                     id: "b2".into(),
@@ -567,6 +736,8 @@ mod tests {
                     synopsis: Some("آغاز دیدار".into()),
                     color_tag: Some("brass".into()),
                     dual_columns: None,
+                    dir: None,
+                    spans: None,
                 },
                 ScriptBlock {
                     id: "b3".into(),
@@ -585,6 +756,8 @@ mod tests {
                                 synopsis: None,
                                 color_tag: None,
                                 dual_columns: None,
+                                dir: None,
+                                spans: None,
                             },
                             ScriptBlock {
                                 id: "b3l2".into(),
@@ -594,6 +767,8 @@ mod tests {
                                 synopsis: None,
                                 color_tag: None,
                                 dual_columns: None,
+                                dir: None,
+                                spans: None,
                             },
                         ],
                         vec![
@@ -605,6 +780,8 @@ mod tests {
                                 synopsis: None,
                                 color_tag: None,
                                 dual_columns: None,
+                                dir: None,
+                                spans: None,
                             },
                             ScriptBlock {
                                 id: "b3r2".into(),
@@ -614,9 +791,13 @@ mod tests {
                                 synopsis: None,
                                 color_tag: None,
                                 dual_columns: None,
+                                dir: None,
+                                spans: None,
                             },
                         ],
                     ))),
+                    dir: None,
+                    spans: None,
                 },
             ],
             beats: vec![BeatCard {
@@ -633,6 +814,9 @@ mod tests {
                 ("character".into(), "کافه‌چی".into()),
                 ("location".into(), "کافه نادری".into()),
             ],
+            script_direction: ScriptDirection::Rtl,
+            template_id: "iranian_classic_inline".into(),
+            custom_template: None,
         }
     }
 
@@ -656,6 +840,124 @@ mod tests {
         // Single-file portability: no lingering WAL/SHM sidecars.
         assert!(!path.with_extension("fdrst-wal").exists());
         assert!(!path.with_extension("fdrst-shm").exists());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn v2_round_trip_preserves_template_direction_spans_and_cast_notes() {
+        let mut doc = sample_doc();
+        doc.script_direction = ScriptDirection::Ltr;
+        doc.template_id = "documentary_multilingual".into();
+        let mut custom = TemplateDefinition::builtin_by_id("documentary_multilingual").unwrap();
+        custom.is_builtin = false;
+        custom.id = "custom-doc".into();
+        custom.stage_direction.font_size_pt = 9.0;
+        doc.custom_template = Some(custom);
+        doc.title_page.cast_list = Some("سارا: بازیگر ۱\nJohn: Narrator".into());
+        doc.title_page.notes = Some("یادداشت کارگردان".into());
+        doc.blocks[1].dir = Some(BlockDirection::Ltr);
+        doc.blocks[1].spans = Some(vec![
+            TextSpan {
+                text: "Hello ".into(),
+                marks: vec![InlineMark::Bold],
+            },
+            TextSpan {
+                text: "(quietly)".into(),
+                marks: vec![InlineMark::InlineParenthetical, InlineMark::Italic],
+            },
+        ]);
+
+        let mut store = ProjectStore::open_in_memory().expect("open");
+        store.save_document(&doc).expect("save v2");
+        let loaded = store.load_document().expect("load v2");
+        assert_eq!(loaded, doc);
+    }
+
+    #[test]
+    fn migrates_v1_database_to_v2_cleanly_and_idempotently() {
+        let path = std::env::temp_dir().join(format!("farsi_v1_mig_{}.fdrst", Uuid::new_v4()));
+        {
+            let conn = Connection::open(&path).expect("create v1");
+            conn.execute_batch(
+                "CREATE TABLE project_meta (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    schema_version INTEGER NOT NULL,
+                    doc_id TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    layout_style TEXT NOT NULL,
+                    font_preset TEXT NOT NULL,
+                    paper_size TEXT NOT NULL,
+                    watermark_text TEXT,
+                    title TEXT NOT NULL,
+                    subtitle TEXT,
+                    author TEXT NOT NULL,
+                    adaptor_or_translator TEXT,
+                    contact TEXT,
+                    draft_date TEXT,
+                    copyright_note TEXT,
+                    updated_at_utc TEXT NOT NULL
+                );
+                CREATE TABLE script_blocks (
+                    position INTEGER PRIMARY KEY,
+                    id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    scene_number TEXT,
+                    synopsis TEXT,
+                    color_tag TEXT,
+                    dual_json TEXT
+                );
+                CREATE TABLE beat_cards (
+                    position INTEGER PRIMARY KEY,
+                    id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    act_lane INTEGER NOT NULL,
+                    x REAL NOT NULL,
+                    y REAL NOT NULL,
+                    color TEXT NOT NULL,
+                    linked_scene_id TEXT
+                );
+                CREATE TABLE smart_type_entries (
+                    position INTEGER PRIMARY KEY,
+                    category TEXT NOT NULL,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE snapshots (
+                    id TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                INSERT INTO project_meta (
+                    id, schema_version, doc_id, mode, layout_style, font_preset, paper_size,
+                    watermark_text, title, subtitle, author, adaptor_or_translator, contact,
+                    draft_date, copyright_note, updated_at_utc
+                ) VALUES (
+                    1, 1, 'v1-doc', 'stage_play', 'iranian_classic_inline', 'parastoo', 'a4',
+                    NULL, 'نمایشنامه قدیمی', NULL, 'سارا', NULL, NULL,
+                    NULL, NULL, '2026-01-01T00:00:00Z'
+                );
+                INSERT INTO script_blocks (position, id, kind, text, scene_number, synopsis, color_tag, dual_json)
+                VALUES (0, 'b1', 'dialogue', 'سلام', NULL, NULL, NULL, NULL);",
+            )
+            .expect("seed v1");
+        }
+
+        let store = ProjectStore::open_existing(&path).expect("open & migrate v1");
+        let loaded = store.load_document().expect("load migrated doc");
+        assert_eq!(loaded.id, "v1-doc");
+        assert_eq!(loaded.script_direction, ScriptDirection::Rtl);
+        assert_eq!(loaded.template_id, "iranian_classic_inline");
+        assert!(loaded.custom_template.is_none());
+        assert_eq!(loaded.blocks.len(), 1);
+        assert_eq!(loaded.blocks[0].dir, None);
+        assert_eq!(loaded.blocks[0].spans, None);
+
+        // Re-opening again must remain idempotent.
+        let store2 = ProjectStore::open_existing(&path).expect("reopen v2");
+        assert_eq!(store2.load_document().expect("reload"), loaded);
+
         let _ = std::fs::remove_file(&path);
     }
 

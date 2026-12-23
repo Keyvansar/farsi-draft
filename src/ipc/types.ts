@@ -6,6 +6,24 @@ export type LayoutStyle = "final_draft_rtl_block" | "iranian_classic_inline";
 
 export type PaperSize = "a4" | "letter";
 
+export type ScriptDirection = "rtl" | "ltr";
+
+export type BlockDirection = "auto" | "rtl" | "ltr";
+
+export type InlineMark =
+  | "bold"
+  | "italic"
+  | "underline"
+  | "highlight"
+  | "inline_parenthetical";
+
+export interface TextSpan {
+  text: string;
+  marks?: InlineMark[];
+}
+
+export type DialogueLayout = "stacked_block" | "inline_hanging_column";
+
 export type ElementKind =
   | "act_heading"
   | "scene_heading"
@@ -18,7 +36,65 @@ export type ElementKind =
   | "transition"
   | "shot";
 
-export type TextAlign = "start" | "center" | "end";
+export type TextAlign = "start" | "center" | "end" | "justify";
+
+export interface ElementStyleSpec {
+  font_family?: string | null;
+  latin_font_family?: string | null;
+  font_size_pt: number;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  align: TextAlign;
+  indent_start_mm: number;
+  indent_end_mm: number;
+  space_before_pt: number;
+  space_after_pt: number;
+  line_height_ratio: number;
+  keep_with_next: boolean;
+  muted: boolean;
+}
+
+export interface TemplateDefinition {
+  id: string;
+  name_fa: string;
+  name_en: string;
+  is_builtin: boolean;
+  base_mode: ScriptMode;
+  paper_size: PaperSize;
+  default_direction: ScriptDirection;
+  per_block_auto_dir: boolean;
+  page_width_mm: number;
+  page_height_mm: number;
+  margin_top_mm: number;
+  margin_bottom_mm: number;
+  margin_inline_start_mm: number;
+  margin_inline_end_mm: number;
+  default_font_family: string;
+  default_latin_font_family: string;
+  dialogue_layout: DialogueLayout;
+  speaker_column_mm: number;
+  speaker_gutter_mm: number;
+  speaker_suffix: string;
+  auto_inline_parenthetical: boolean;
+  act_heading: ElementStyleSpec;
+  scene_heading: ElementStyleSpec;
+  action: ElementStyleSpec;
+  character: ElementStyleSpec;
+  parenthetical: ElementStyleSpec;
+  inline_parenthetical: ElementStyleSpec;
+  dialogue: ElementStyleSpec;
+  stage_direction: ElementStyleSpec;
+  transition: ElementStyleSpec;
+  shot: ElementStyleSpec;
+}
+
+export interface FontCatalogEntry {
+  family: string;
+  is_bundled: boolean;
+  has_bold: boolean;
+  has_italic: boolean;
+}
 
 export interface ElementGeometry {
   inset_start_mm: number;
@@ -62,6 +138,8 @@ export interface ScriptBlock {
   synopsis: string | null;
   color_tag: string | null;
   dual_columns: [ScriptBlock[], ScriptBlock[]] | null;
+  dir?: BlockDirection | null;
+  spans?: TextSpan[] | null;
 }
 
 export interface BeatCard {
@@ -83,6 +161,8 @@ export interface TitlePage {
   contact: string | null;
   draft_date: string | null;
   copyright_note: string | null;
+  cast_list?: string | null;
+  notes?: string | null;
 }
 
 export interface ScriptDocument {
@@ -96,6 +176,9 @@ export interface ScriptDocument {
   blocks: ScriptBlock[];
   beats: BeatCard[];
   custom_smart_type: [string, string][];
+  script_direction?: ScriptDirection;
+  template_id?: string;
+  custom_template?: TemplateDefinition | null;
 }
 
 export interface RenderedPageItem {
@@ -199,6 +282,7 @@ export interface ProjectStateDto {
   document: ScriptDocument;
   pagination: PaginationMap;
   preset: LayoutPreset;
+  template?: TemplateDefinition;
   file_path: string | null;
   dirty: boolean;
 }
@@ -211,11 +295,15 @@ export interface DocumentMetaPatch {
   title_page?: TitlePage;
   watermark_text?: string | null;
   custom_smart_type?: [string, string][];
+  script_direction?: ScriptDirection;
+  template_id?: string;
+  custom_template?: TemplateDefinition | null;
 }
 
 export interface SyncResponseDto {
   pagination: PaginationMap;
   preset: LayoutPreset;
+  template?: TemplateDefinition;
   dirty: boolean;
 }
 

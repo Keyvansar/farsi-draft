@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download, Upload, X } from "lucide-react";
 import { ipc, isTauriRuntime, pickOpenPath, pickSavePath } from "../ipc/client";
+import { resolveTextDirection } from "../ipc/persianLocal";
 import type {
   ExportFormat,
   ImportFormat,
@@ -271,7 +272,7 @@ export function ExportModal({
                   <input
                     id="export-watermark"
                     type="text"
-                    dir="auto"
+                    dir={resolveTextDirection(watermark, dir)}
                     className="form-input"
                     value={watermark}
                     placeholder={t.watermarkPlaceholder}

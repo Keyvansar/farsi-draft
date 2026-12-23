@@ -1,9 +1,9 @@
-import { Extension, Node, mergeAttributes } from "@tiptap/core";
+import { Extension, Mark, Node, mergeAttributes } from "@tiptap/core";
 import { history, redo, undo } from "@tiptap/pm/history";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { generateId } from "../ipc/persianLocal";
-import type { ElementKind, ScriptBlock } from "../ipc/types";
+import type { BlockDirection, ElementKind, InlineMark, ScriptBlock, TextSpan } from "../ipc/types";
 
 export const VALID_ELEMENT_KINDS: readonly ElementKind[] = [
   "act_heading",
@@ -31,6 +31,56 @@ export const DocNode = Node.create({
 export const TextNode = Node.create({
   name: "text",
   group: "inline",
+});
+
+export const BoldMark = Mark.create({
+  name: "bold",
+  parseHTML() {
+    return [{ tag: "strong" }, { tag: "b" }];
+  },
+  renderHTML() {
+    return ["strong", 0];
+  },
+});
+
+export const ItalicMark = Mark.create({
+  name: "italic",
+  parseHTML() {
+    return [{ tag: "em" }, { tag: "i" }];
+  },
+  renderHTML() {
+    return ["em", 0];
+  },
+});
+
+export const UnderlineMark = Mark.create({
+  name: "underline",
+  parseHTML() {
+    return [{ tag: "u" }];
+  },
+  renderHTML() {
+    return ["u", 0];
+  },
+});
+
+export const HighlightMark = Mark.create({
+  name: "highlight",
+  parseHTML() {
+    return [{ tag: "mark" }];
+  },
+  renderHTML() {
+    return ["mark", { class: "script-highlight" }, 0];
+  },
+});
+
+export const InlineParentheticalMark = Mark.create({
+  name: "inlineParenthetical",
+  parseHTML() {
+    return [{ tag: "span.inline-parenthetical" }];
+  },
+  renderHTML() {
+    return ["span", { class: "inline-parenthetical" }, 0];
+  },
 });
 
 export const ScriptBlockNode = Node.create({
@@ -69,6 +119,15 @@ export const ScriptBlockNode = Node.create({
         parseHTML: (el) => el.getAttribute("data-color-tag") || null,
         renderHTML: (attrs) =>
           attrs.colorTag ? { "data-color-tag": attrs.colorTag } : {},
+      },
+      dir: {
+        default: null as BlockDirection | null,
+        parseHTML: (el) => {
+          const raw = el.getAttribute("data-dir-mode");
+          return raw === "auto" || raw === "rtl" || raw === "ltr" ? raw : null;
+        },
+        renderHTML: (attrs) =>
+          attrs.dir ? { "data-dir-mode": attrs.dir } : {},
       },
     };
   },
@@ -198,7 +257,39 @@ export interface PmJsonNode {
   type: string;
   attrs?: Record<string, unknown>;
   content?: PmJsonNode[];
+  marks?: { type: string; attrs?: Record<string, unknown> }[];
   text?: string;
+}
+
+const INLINE_MARK_TO_PM: Record<InlineMark, string> = {
+  bold: "bold",
+  italic: "italic",
+  underline: "underline",
+  highlight: "highlight",
+  inline_parenthetical: "inlineParenthetical",
+};
+
+const PM_TO_INLINE_MARK: Record<string, InlineMark> = {
+  bold: "bold",
+  italic: "italic",
+  underline: "underline",
+  highlight: "highlight",
+  inlineParenthetical: "inline_parenthetical",
+};
+
+function isBlockDirection(value: unknown): value is BlockDirection {
+  return value === "auto" || value === "rtl" || value === "ltr";
+}
+
+function sameMarks(a: InlineMark[] | undefined, b: InlineMark[] | undefined): boolean {
+  const la = a?.length ?? 0;
+  const lb = b?.length ?? 0;
+  if (la !== lb) return false;
+  if (!a || !b) return true;
+  for (let i = 0; i < la; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 function blockToPmJson(block: ScriptBlock): PmJsonNode {
@@ -216,6 +307,8 @@ function blockToPmJson(block: ScriptBlock): PmJsonNode {
               synopsis: null,
               color_tag: null,
               dual_columns: null,
+              dir: null,
+              spans: null,
             },
           ];
     return {
@@ -236,6 +329,29 @@ function blockToPmJson(block: ScriptBlock): PmJsonNode {
     };
   }
 
+  let content: PmJsonNode[] | undefined;
+  if (block.spans && block.spans.length > 0) {
+    const spanNodes: PmJsonNode[] = [];
+    for (const span of block.spans) {
+      if (!span.text) continue;
+      const pmMarks = (span.marks ?? [])
+        .map((m) => INLINE_MARK_TO_PM[m])
+        .filter(Boolean)
+        .map((type) => ({ type }));
+      spanNodes.push(
+        pmMarks.length > 0
+          ? { type: "text", text: span.text, marks: pmMarks }
+          : { type: "text", text: span.text }
+      );
+    }
+    if (spanNodes.length > 0) {
+      content = spanNodes;
+    }
+  }
+  if (!content && block.text) {
+    content = [{ type: "text", text: block.text }];
+  }
+
   return {
     type: "scriptBlock",
     attrs: {
@@ -244,8 +360,9 @@ function blockToPmJson(block: ScriptBlock): PmJsonNode {
       sceneNumber: block.scene_number ?? null,
       synopsis: block.synopsis ?? null,
       colorTag: block.color_tag ?? null,
+      dir: isBlockDirection(block.dir) ? block.dir : null,
     },
-    content: block.text ? [{ type: "text", text: block.text }] : undefined,
+    content,
   };
 }
 
@@ -262,6 +379,8 @@ export function blocksToPmDoc(blocks: ScriptBlock[]): PmJsonNode {
             synopsis: null,
             color_tag: null,
             dual_columns: null,
+            dir: null,
+            spans: null,
           },
         ];
   return {
@@ -290,10 +409,32 @@ function pmNodeToBlock(node: PmNode): ScriptBlock {
       synopsis: null,
       color_tag: null,
       dual_columns: [colStart, colEnd],
+      dir: null,
+      spans: null,
     };
   }
 
   const kind: ElementKind = isElementKind(node.attrs.kind) ? node.attrs.kind : "action";
+  const dir: BlockDirection | null = isBlockDirection(node.attrs.dir) ? node.attrs.dir : null;
+
+  const mergedSpans: TextSpan[] = [];
+  let hasAnyMarks = false;
+  node.forEach((child) => {
+    if (!child.isText || !child.text) return;
+    const marks = child.marks
+      .map((m) => PM_TO_INLINE_MARK[m.type.name])
+      .filter((m): m is InlineMark => Boolean(m))
+      .sort();
+    if (marks.length > 0) hasAnyMarks = true;
+
+    const prev = mergedSpans[mergedSpans.length - 1];
+    if (prev && sameMarks(prev.marks, marks)) {
+      prev.text += child.text;
+    } else {
+      mergedSpans.push(marks.length > 0 ? { text: child.text, marks } : { text: child.text });
+    }
+  });
+
   return {
     id: typeof node.attrs.id === "string" && node.attrs.id ? node.attrs.id : generateId("blk"),
     kind,
@@ -302,6 +443,8 @@ function pmNodeToBlock(node: PmNode): ScriptBlock {
     synopsis: typeof node.attrs.synopsis === "string" && node.attrs.synopsis ? node.attrs.synopsis : null,
     color_tag: typeof node.attrs.colorTag === "string" && node.attrs.colorTag ? node.attrs.colorTag : null,
     dual_columns: null,
+    dir,
+    spans: hasAnyMarks ? mergedSpans : null,
   };
 }
 

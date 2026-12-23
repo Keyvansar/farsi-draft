@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { History, Plus, RotateCcw, X } from "lucide-react";
 import { ipc } from "../ipc/client";
+import { resolveTextDirection } from "../ipc/persianLocal";
 import type { ProjectStateDto, SnapshotMeta } from "../ipc/types";
 import { formatJalaliDateTime, MESSAGES, type Locale } from "../i18n/messages";
 import { StudioDialog } from "./StudioDialog";
@@ -121,7 +122,7 @@ export function SnapshotsModal({
             <input
               id="snapshot-label-input"
               type="text"
-              dir="auto"
+              dir={resolveTextDirection(label, dir)}
               className="form-input"
               value={label}
               placeholder={t.snapshotLabelPlaceholder}

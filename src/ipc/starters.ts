@@ -13,7 +13,15 @@ function makeBlock(id: string, kind: ElementKind, text: string): ScriptBlock {
   };
 }
 
-export function createBlankDocument(mode: ScriptMode, layoutStyle: LayoutStyle): ScriptDocument {
+export function createBlankDocument(
+  mode: ScriptMode,
+  layoutStyle: LayoutStyle,
+  templateId?: string
+): ScriptDocument {
+  const defaultTplId =
+    layoutStyle === "iranian_classic_inline"
+      ? "iranian_classic_inline"
+      : "final_draft_rtl_block";
   return {
     id: generateId("doc"),
     mode,
@@ -21,6 +29,9 @@ export function createBlankDocument(mode: ScriptMode, layoutStyle: LayoutStyle):
     font_preset: layoutStyle === "iranian_classic_inline" ? "parastoo" : "vazirmatn",
     paper_size: "a4",
     watermark_text: null,
+    script_direction: "rtl",
+    template_id: templateId ?? defaultTplId,
+    custom_template: null,
     title_page: {
       title: "",
       subtitle: null,
@@ -29,6 +40,8 @@ export function createBlankDocument(mode: ScriptMode, layoutStyle: LayoutStyle):
       contact: null,
       draft_date: null,
       copyright_note: null,
+      cast_list: null,
+      notes: null,
     },
     blocks: [
       {
@@ -92,6 +105,9 @@ export function createStarterScreenplay(): ScriptDocument {
     font_preset: "vazirmatn",
     paper_size: "a4",
     watermark_text: null,
+    script_direction: "rtl",
+    template_id: "final_draft_rtl_block",
+    custom_template: null,
     title_page: {
       title: "چای سرد در کافه نادری",
       subtitle: "فیلمنامه کوتاه",
@@ -100,6 +116,8 @@ export function createStarterScreenplay(): ScriptDocument {
       contact: "دفتر تولید فیلمنامه، تهران",
       draft_date: "زمستان ۱۴۰۵",
       copyright_note: "نسخه نخست — تمام حقوق محفوظ است.",
+      cast_list: null,
+      notes: null,
     },
     blocks: [
       s1,
@@ -206,6 +224,9 @@ export function createStarterStagePlay(): ScriptDocument {
     font_preset: "parastoo",
     paper_size: "a4",
     watermark_text: null,
+    script_direction: "rtl",
+    template_id: "iranian_classic_inline",
+    custom_template: null,
     title_page: {
       title: "پرده آخر در سکوت",
       subtitle: "نمایشنامه در یک پرده",
@@ -214,6 +235,8 @@ export function createStarterStagePlay(): ScriptDocument {
       contact: "کارگاه نمایش شهر، تهران",
       draft_date: "پاییز ۱۴۰۵",
       copyright_note: "ویرایش اجرایی برای صحنه.",
+      cast_list: null,
+      notes: null,
     },
     blocks: [
       makeBlock("st-act-1", "act_heading", "پرده اول"),

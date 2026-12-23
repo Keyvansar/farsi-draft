@@ -242,6 +242,8 @@ fn new_block(kind: ElementKind, text: String) -> ScriptBlock {
         synopsis: None,
         color_tag: None,
         dual_columns: None,
+        dir: None,
+        spans: None,
     }
 }
 
@@ -306,6 +308,8 @@ pub fn import_fountain(input: &str) -> Result<ScriptDocument, CodecError> {
         contact: None,
         draft_date: None,
         copyright_note: None,
+        cast_list: None,
+        notes: None,
     };
 
     // Parse optional leading Title Page block.
@@ -482,6 +486,8 @@ pub fn import_fountain(input: &str) -> Result<ScriptDocument, CodecError> {
                         synopsis: None,
                         color_tag: None,
                         dual_columns: Some(Box::new((prev_col, group))),
+                        dir: None,
+                        spans: None,
                     });
                     continue;
                 }
@@ -509,6 +515,9 @@ pub fn import_fountain(input: &str) -> Result<ScriptDocument, CodecError> {
         blocks,
         beats: Vec::new(),
         custom_smart_type: Vec::new(),
+        script_direction: crate::model::ScriptDirection::Rtl,
+        template_id: "final_draft_rtl_block".into(),
+        custom_template: None,
     })
 }
 
@@ -601,6 +610,8 @@ CUT TO:
                 contact: Some("a@b.ir".into()),
                 draft_date: Some("۱۴۰۵/۱۰/۰۱".into()),
                 copyright_note: Some("© ۱۴۰۵".into()),
+                cast_list: None,
+                notes: None,
             },
             blocks: vec![
                 new_block(ElementKind::ActHeading, "پرده دوم".into()),
@@ -612,6 +623,8 @@ CUT TO:
                     synopsis: Some("تعقیب".into()),
                     color_tag: None,
                     dual_columns: None,
+                    dir: None,
+                    spans: None,
                 },
                 new_block(ElementKind::Shot, "نمای باز خیابان".into()),
                 new_block(ElementKind::Action, "باران می‌بارد.".into()),
@@ -621,6 +634,9 @@ CUT TO:
             ],
             beats: vec![],
             custom_smart_type: vec![],
+            script_direction: crate::model::ScriptDirection::Rtl,
+            template_id: "final_draft_rtl_block".into(),
+            custom_template: None,
         };
 
         let exported = export_fountain(&doc);

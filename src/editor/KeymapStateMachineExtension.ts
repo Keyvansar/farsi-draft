@@ -1,9 +1,10 @@
 import { Extension } from "@tiptap/core";
+import { toggleMark } from "@tiptap/pm/commands";
 import { TextSelection } from "@tiptap/pm/state";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/core";
 import { generateId } from "../ipc/persianLocal";
-import type { ElementKind, ScriptMode } from "../ipc/types";
+import type { BlockDirection, ElementKind, InlineMark, ScriptMode } from "../ipc/types";
 
 export interface KeymapStateMachineOptions {
   getMode: () => ScriptMode;
@@ -39,6 +40,62 @@ function setBlockKind(editor: Editor, nextKind: ElementKind): boolean {
   });
   editor.view.dispatch(tr.scrollIntoView());
   return true;
+}
+
+function toggleInlineMark(
+  editor: Editor,
+  markName: InlineMark | "inlineParenthetical"
+): boolean {
+  const pmName = markName === "inline_parenthetical" ? "inlineParenthetical" : markName;
+  const markType = editor.state.schema.marks[pmName];
+  if (!markType) return false;
+  return toggleMark(markType)(editor.state, editor.view.dispatch);
+}
+
+function setBlockDirection(editor: Editor, dir: BlockDirection): boolean {
+  const { state } = editor;
+  const { from, to } = state.selection;
+  const tr = state.tr;
+  let modified = false;
+  state.doc.nodesBetween(from, to, (node, pos) => {
+    if (node.type.name === "scriptBlock") {
+      tr.setNodeMarkup(pos, undefined, {
+        ...node.attrs,
+        dir,
+      });
+      modified = true;
+      return false;
+    }
+    return true;
+  });
+  if (!modified) {
+    const active = getActiveScriptBlock(state);
+    if (!active) return false;
+    tr.setNodeMarkup(active.pos, undefined, {
+      ...active.node.attrs,
+      dir,
+    });
+    modified = true;
+  }
+  editor.view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+function getActiveMarks(editor: Editor): InlineMark[] {
+  const out: InlineMark[] = [];
+  if (editor.isActive("bold")) out.push("bold");
+  if (editor.isActive("italic")) out.push("italic");
+  if (editor.isActive("underline")) out.push("underline");
+  if (editor.isActive("highlight")) out.push("highlight");
+  if (editor.isActive("inlineParenthetical")) out.push("inline_parenthetical");
+  return out;
+}
+
+function getActiveBlockDir(editor: Editor): BlockDirection | null {
+  const active = getActiveScriptBlock(editor.state);
+  if (!active) return null;
+  const raw = active.node.attrs.dir;
+  return raw === "auto" || raw === "rtl" || raw === "ltr" ? raw : null;
 }
 
 function nextKindOnEnter(kind: ElementKind, isEmpty: boolean): { convertCurrent?: ElementKind; insertNext?: ElementKind } {
@@ -285,8 +342,24 @@ export const KeymapStateMachineExtension = Extension.create<KeymapStateMachineOp
           this.options.getMode() === "stage_play" ? "stage_direction" : "shot"
         ),
       "Mod-d": () => toggleDualDialogue(this.editor),
+      "Mod-b": () => toggleInlineMark(this.editor, "bold"),
+      "Mod-i": () => toggleInlineMark(this.editor, "italic"),
+      "Mod-u": () => toggleInlineMark(this.editor, "underline"),
+      "Mod-Shift-m": () => toggleInlineMark(this.editor, "highlight"),
+      "Mod-Shift-p": () => toggleInlineMark(this.editor, "inlineParenthetical"),
+      "Mod-Shift-r": () => setBlockDirection(this.editor, "rtl"),
+      "Mod-Shift-l": () => setBlockDirection(this.editor, "ltr"),
+      "Mod-Shift-a": () => setBlockDirection(this.editor, "auto"),
     };
   },
 });
 
-export { getActiveScriptBlock, setBlockKind };
+export {
+  getActiveBlockDir,
+  getActiveMarks,
+  getActiveScriptBlock,
+  setBlockDirection,
+  setBlockKind,
+  toggleDualDialogue,
+  toggleInlineMark,
+};

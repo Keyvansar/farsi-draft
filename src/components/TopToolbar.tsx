@@ -1,25 +1,32 @@
 import { useEffect, useState } from "react";
 import {
   BarChart3,
+  Bold,
   Download,
   FilePlus2,
   FileText,
   FolderOpen,
   Globe,
+  Highlighter,
   History,
+  Italic,
+  MessageSquareText,
   Moon,
   PanelLeft,
   PanelRight,
   Save,
+  Settings,
   Sparkles,
   Sun,
+  Underline,
 } from "lucide-react";
 import type {
   ElementKind,
-  LayoutStyle,
+  InlineMark,
   PaperSize,
   ProjectTemplate,
   ScriptMode,
+  TemplateDefinition,
 } from "../ipc/types";
 import type { Locale, ThemeMode, ViewMode } from "../i18n/messages";
 import { ELEMENT_LABELS, MESSAGES } from "../i18n/messages";
@@ -41,28 +48,30 @@ export interface TopToolbarProps {
   dir: "rtl" | "ltr";
   theme: ThemeMode;
   mode: ScriptMode;
-  layoutStyle: LayoutStyle;
-  fontPreset: string;
+  templates: TemplateDefinition[];
+  activeTemplateId: string;
   paperSize: PaperSize;
   viewMode: ViewMode;
   activeElement: ElementKind;
+  activeMarks: InlineMark[];
   showZwnjDots: boolean;
   navigatorOpen: boolean;
   analyticsOpen: boolean;
   navToggleRef?: React.RefObject<HTMLButtonElement | null>;
   onToggleNavigator: () => void;
-  onNewProject: (template: ProjectTemplate) => void;
+  onNewProject: (template: ProjectTemplate, templateId?: string | null) => void;
   onOpenProject: () => void;
   onSaveProject: () => void;
   onOpenTitlePage: () => void;
   onOpenSnapshots: () => void;
   onOpenExport: () => void;
+  onOpenSettings: () => void;
   onToggleAnalytics: () => void;
   onRunHygiene: () => void;
   onChangeElement: (kind: ElementKind) => void;
+  onToggleMark: (mark: InlineMark) => void;
   onChangeMode: (mode: ScriptMode) => void;
-  onChangeLayout: (style: LayoutStyle) => void;
-  onChangeFont: (font: string) => void;
+  onApplyTemplate: (templateId: string) => void;
   onChangePaper: (paper: PaperSize) => void;
   onChangeView: (view: ViewMode) => void;
   onToggleZwnjDots: () => void;
@@ -71,7 +80,7 @@ export interface TopToolbarProps {
 }
 
 export function TopToolbar(props: TopToolbarProps) {
-  const { locale, dir, theme } = props;
+  const { locale, dir, theme, activeMarks } = props;
   const t = MESSAGES[locale];
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
@@ -222,7 +231,7 @@ export function TopToolbar(props: TopToolbarProps) {
         </button>
       </div>
 
-      {/* Group 2: Element & Format Preset */}
+      {/* Group 2: Element, Mode, Template & Inline Marks */}
       <div className="toolbar-group">
         <select
           aria-label={t.elementSelectLabel}
@@ -257,27 +266,73 @@ export function TopToolbar(props: TopToolbarProps) {
         </div>
 
         <select
-          aria-label={t.layoutModern}
+          aria-label={t.templatesLabel}
           className="tool-select"
-          value={props.layoutStyle}
-          onChange={(e) => props.onChangeLayout(e.target.value as LayoutStyle)}
+          value={props.activeTemplateId}
+          onChange={(e) => props.onApplyTemplate(e.target.value)}
         >
-          <option value="final_draft_rtl_block">{t.layoutModern}</option>
-          <option value="iranian_classic_inline">{t.layoutClassic}</option>
+          {props.templates.map((tpl) => (
+            <option key={tpl.id} value={tpl.id}>
+              {locale === "fa" ? tpl.name_fa : tpl.name_en}
+            </option>
+          ))}
         </select>
 
-        <select
-          aria-label={t.fontVazirmatn}
-          className="tool-select"
-          value={props.fontPreset}
-          onChange={(e) => props.onChangeFont(e.target.value)}
-        >
-          <option value="vazirmatn">{t.fontVazirmatn}</option>
-          <option value="parastoo">{t.fontParastoo}</option>
-        </select>
+        <div className="toolbar-group toolbar-marks" role="group" aria-label={t.menuFormat}>
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
+            aria-pressed={activeMarks.includes("bold")}
+            aria-label={t.bold}
+            title={`${t.bold} (Ctrl+B)`}
+            onClick={() => props.onToggleMark("bold")}
+          >
+            <Bold size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
+            aria-pressed={activeMarks.includes("italic")}
+            aria-label={t.italic}
+            title={`${t.italic} (Ctrl+I)`}
+            onClick={() => props.onToggleMark("italic")}
+          >
+            <Italic size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
+            aria-pressed={activeMarks.includes("underline")}
+            aria-label={t.underline}
+            title={`${t.underline} (Ctrl+U)`}
+            onClick={() => props.onToggleMark("underline")}
+          >
+            <Underline size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
+            aria-pressed={activeMarks.includes("highlight")}
+            aria-label={t.highlight}
+            title={`${t.highlight} (Ctrl+Shift+M)`}
+            onClick={() => props.onToggleMark("highlight")}
+          >
+            <Highlighter size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
+            aria-pressed={activeMarks.includes("inline_parenthetical")}
+            aria-label={t.inlineParenthetical}
+            title={`${t.inlineParenthetical} (Ctrl+Shift+P)`}
+            onClick={() => props.onToggleMark("inline_parenthetical")}
+          >
+            <MessageSquareText size={14} aria-hidden="true" />
+          </button>
+        </div>
 
         <select
-          aria-label="Paper"
+          aria-label={t.paperSize}
           className="tool-select"
           value={props.paperSize}
           onChange={(e) => props.onChangePaper(e.target.value as PaperSize)}
@@ -310,7 +365,7 @@ export function TopToolbar(props: TopToolbarProps) {
         ))}
       </div>
 
-      {/* Group 4: Utilities, Theme & Endonym Language Switcher */}
+      {/* Group 4: Utilities, Settings, Theme & Endonym Language Switcher */}
       <div className="toolbar-group">
         <button
           type="button"
@@ -341,6 +396,16 @@ export function TopToolbar(props: TopToolbarProps) {
         <button
           type="button"
           className="tool-btn"
+          aria-label={t.settingsTitle}
+          title={`${t.settingsTitle} (Ctrl+,)`}
+          onClick={props.onOpenSettings}
+        >
+          <Settings size={15} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          className="tool-btn"
           aria-label={theme === "light" ? t.themeDark : t.themeLight}
           title={theme === "light" ? t.themeDark : t.themeLight}
           onClick={props.onToggleTheme}
@@ -365,41 +430,33 @@ export function TopToolbar(props: TopToolbarProps) {
             <span>{locale === "fa" ? "فارسی" : "English"}</span>
           </button>
           {langMenuOpen && (
-            <ul
-              className="dropdown-menu dropdown-menu--end"
-              role="listbox"
-              aria-label={t.languageLabel}
-            >
+            <ul className="dropdown-menu dropdown-menu--end" role="listbox" aria-label={t.languageLabel}>
               <li role="option" aria-selected={locale === "fa"}>
                 <button
                   type="button"
                   className={
-                    locale === "fa"
-                      ? "dropdown-item dropdown-item--selected"
-                      : "dropdown-item"
+                    locale === "fa" ? "dropdown-item dropdown-item--selected" : "dropdown-item"
                   }
                   onClick={() => {
                     setLangMenuOpen(false);
                     props.onChangeLocale("fa");
                   }}
                 >
-                  <span>فارسی</span>
+                  <span lang="fa">فارسی</span>
                 </button>
               </li>
               <li role="option" aria-selected={locale === "en"}>
                 <button
                   type="button"
                   className={
-                    locale === "en"
-                      ? "dropdown-item dropdown-item--selected"
-                      : "dropdown-item"
+                    locale === "en" ? "dropdown-item dropdown-item--selected" : "dropdown-item"
                   }
                   onClick={() => {
                     setLangMenuOpen(false);
                     props.onChangeLocale("en");
                   }}
                 >
-                  <span>English</span>
+                  <span lang="en">English</span>
                 </button>
               </li>
             </ul>

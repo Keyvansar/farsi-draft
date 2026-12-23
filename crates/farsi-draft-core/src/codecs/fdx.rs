@@ -316,6 +316,8 @@ pub fn import_fdx(xml: &str) -> Result<ScriptDocument, CodecError> {
         contact: None,
         draft_date: None,
         copyright_note: None,
+        cast_list: None,
+        notes: None,
     };
     let mut blocks: Vec<ScriptBlock> = Vec::new();
     let mut custom_smart_type: Vec<(String, String)> = Vec::new();
@@ -378,6 +380,8 @@ pub fn import_fdx(xml: &str) -> Result<ScriptDocument, CodecError> {
                             synopsis: None,
                             color_tag: None,
                             dual_columns: None,
+                            dir: None,
+                            spans: None,
                         });
                     }
                     b"SceneProperties" => {
@@ -479,6 +483,8 @@ pub fn import_fdx(xml: &str) -> Result<ScriptDocument, CodecError> {
                             synopsis: None,
                             color_tag: None,
                             dual_columns: Some(Box::new((left, right))),
+                            dir: None,
+                            spans: None,
                         });
                     }
                     b"Content" => in_content = false,
@@ -512,6 +518,9 @@ pub fn import_fdx(xml: &str) -> Result<ScriptDocument, CodecError> {
         blocks,
         beats: Vec::new(),
         custom_smart_type,
+        script_direction: crate::model::ScriptDirection::Rtl,
+        template_id: crate::model::default_template_id_for_layout(layout_style).to_string(),
+        custom_template: None,
     })
 }
 
@@ -567,6 +576,8 @@ mod tests {
             synopsis: None,
             color_tag: None,
             dual_columns: None,
+            dir: None,
+            spans: None,
         }
     }
 
@@ -587,6 +598,8 @@ mod tests {
                 contact: Some("a@b.ir".into()),
                 draft_date: Some("2026-12-22".into()),
                 copyright_note: Some("© ۱۴۰۵".into()),
+                cast_list: None,
+                notes: None,
             },
             blocks: vec![
                 blk("b0", ElementKind::ActHeading, "پرده اول"),
@@ -598,6 +611,8 @@ mod tests {
                     synopsis: Some("دیدار <اول>".into()),
                     color_tag: Some("brass".into()),
                     dual_columns: None,
+                    dir: None,
+                    spans: None,
                 },
                 blk("b2", ElementKind::Action, "نور روی \"میز\" می‌افتد."),
                 blk("b3", ElementKind::Character, "سارا"),
@@ -623,6 +638,8 @@ mod tests {
                             blk("dr2", ElementKind::Dialogue, "نمی‌توانم."),
                         ],
                     ))),
+                    dir: None,
+                    spans: None,
                 },
             ],
             beats: vec![],
@@ -630,6 +647,9 @@ mod tests {
                 ("character".into(), "کافه‌چی".into()),
                 ("location".into(), "کافه نادری".into()),
             ],
+            script_direction: crate::model::ScriptDirection::Rtl,
+            template_id: "iranian_classic_inline".into(),
+            custom_template: None,
         };
 
         let xml = export_fdx(&doc).expect("export fdx");

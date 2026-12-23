@@ -1,4 +1,4 @@
-//! Native RTL ECMA-376 OpenXML `.docx` exporter & zip-slip/bomb/XXE-safe importer.
+//! Native RTL/LTR ECMA-376 OpenXML `.docx` exporter & zip-slip/bomb/XXE-safe importer.
 
 use std::io::{Cursor, Read, Write};
 
@@ -10,8 +10,9 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::codecs::CodecError;
 use crate::model::{
-    font_family_name, ElementGeometry, ElementKind, LayoutPreset, LayoutStyle, PaperSize,
-    ScriptBlock, ScriptDocument, ScriptMode, TextAlign, TitlePage,
+    default_template_id_for_layout, DialogueLayout, ElementKind, ElementStyleSpec, InlineMark,
+    LayoutStyle, PaperSize, ScriptBlock, ScriptDirection, ScriptDocument, ScriptMode,
+    TemplateDefinition, TextAlign, TextSpan, TitlePage,
 };
 
 const MAX_DOCX_ENTRIES: usize = 256;
@@ -20,6 +21,18 @@ const MAX_XML_DEPTH: usize = 64;
 
 fn mm_to_twips(mm: f32) -> i64 {
     (f64::from(mm) * 1440.0 / 25.4).round() as i64
+}
+
+fn pt_to_twips(pt: f32) -> i64 {
+    (f64::from(pt) * 20.0).round() as i64
+}
+
+fn pt_to_half_pt(pt: f32) -> i64 {
+    (f64::from(pt) * 2.0).round() as i64
+}
+
+fn line_ratio_to_wline(ratio: f32) -> i64 {
+    (f64::from(ratio.max(1.0)) * 240.0).round() as i64
 }
 
 fn style_id(kind: ElementKind) -> &'static str {
@@ -51,32 +64,20 @@ fn kind_from_style_id(id: &str) -> ElementKind {
     }
 }
 
-fn element_geom(preset: &LayoutPreset, kind: ElementKind) -> ElementGeometry {
-    match kind {
-        ElementKind::ActHeading => ElementGeometry {
-            align: TextAlign::Center,
-            bold: true,
-            ..preset.scene_heading
-        },
-        ElementKind::SceneHeading | ElementKind::Shot => preset.scene_heading,
-        ElementKind::Action => preset.action,
-        ElementKind::Character => preset.character,
-        ElementKind::Parenthetical => preset.parenthetical,
-        ElementKind::Dialogue | ElementKind::DualDialogue => preset.dialogue,
-        ElementKind::StageDirection => preset.stage_direction,
-        ElementKind::Transition => preset.transition,
-    }
-}
-
 fn align_to_wjc(align: TextAlign) -> &'static str {
     match align {
         TextAlign::Start => "start",
         TextAlign::Center => "center",
         TextAlign::End => "end",
+        TextAlign::Justify => "both",
     }
 }
 
-fn xml_empty(w: &mut Writer<Cursor<Vec<u8>>>, tag: &str, attrs: &[(&str, &str)]) -> Result<(), CodecError> {
+fn xml_empty(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    tag: &str,
+    attrs: &[(&str, &str)],
+) -> Result<(), CodecError> {
     let mut e = BytesStart::new(tag);
     for (k, v) in attrs {
         e.push_attribute((*k, *v));
@@ -85,7 +86,11 @@ fn xml_empty(w: &mut Writer<Cursor<Vec<u8>>>, tag: &str, attrs: &[(&str, &str)])
         .map_err(|err| CodecError::Xml(err.to_string()))
 }
 
-fn xml_start(w: &mut Writer<Cursor<Vec<u8>>>, tag: &str, attrs: &[(&str, &str)]) -> Result<(), CodecError> {
+fn xml_start(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    tag: &str,
+    attrs: &[(&str, &str)],
+) -> Result<(), CodecError> {
     let mut e = BytesStart::new(tag);
     for (k, v) in attrs {
         e.push_attribute((*k, *v));
@@ -99,47 +104,69 @@ fn xml_end(w: &mut Writer<Cursor<Vec<u8>>>, tag: &str) -> Result<(), CodecError>
         .map_err(|err| CodecError::Xml(err.to_string()))
 }
 
-fn write_rtl_paragraph(
+fn resolved_fonts<'a>(
+    spec: &'a ElementStyleSpec,
+    tpl: &'a TemplateDefinition,
+) -> (&'a str, &'a str) {
+    let cs = spec
+        .font_family
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&tpl.default_font_family);
+    let latin = spec
+        .latin_font_family
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&tpl.default_latin_font_family);
+    (cs, latin)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_run(
     w: &mut Writer<Cursor<Vec<u8>>>,
-    style: &str,
     text: &str,
-    font: &str,
-    jc: &str,
-    start_twips: i64,
-    end_twips: i64,
+    cs_font: &str,
+    latin_font: &str,
+    dir: ScriptDirection,
+    size_half_pt: i64,
     bold: bool,
-    keep_next: bool,
-    size_half_pt: &str,
+    italic: bool,
+    underline: bool,
+    highlight: bool,
 ) -> Result<(), CodecError> {
-    let start_s = start_twips.to_string();
-    let end_s = end_twips.to_string();
-
-    xml_start(w, "w:p", &[])?;
-    xml_start(w, "w:pPr", &[])?;
-    xml_empty(w, "w:pStyle", &[("w:val", style)])?;
-    xml_empty(w, "w:bidi", &[])?;
-    xml_empty(w, "w:jc", &[("w:val", jc)])?;
-    xml_empty(w, "w:ind", &[("w:start", &start_s), ("w:end", &end_s)])?;
-    xml_empty(w, "w:spacing", &[("w:line", "432"), ("w:lineRule", "auto")])?;
-    if keep_next {
-        xml_empty(w, "w:keepNext", &[])?;
-    }
-    xml_end(w, "w:pPr")?;
-
+    let sz_str = size_half_pt.to_string();
     xml_start(w, "w:r", &[])?;
     xml_start(w, "w:rPr", &[])?;
     xml_empty(
         w,
         "w:rFonts",
-        &[("w:ascii", font), ("w:hAnsi", font), ("w:cs", font)],
+        &[
+            ("w:ascii", latin_font),
+            ("w:hAnsi", latin_font),
+            ("w:cs", cs_font),
+        ],
     )?;
-    xml_empty(w, "w:rtl", &[])?;
-    xml_empty(w, "w:lang", &[("w:val", "en-US"), ("w:bidi", "fa-IR")])?;
-    xml_empty(w, "w:sz", &[("w:val", size_half_pt)])?;
-    xml_empty(w, "w:szCs", &[("w:val", size_half_pt)])?;
+    if dir == ScriptDirection::Rtl {
+        xml_empty(w, "w:rtl", &[])?;
+        xml_empty(w, "w:lang", &[("w:val", "en-US"), ("w:bidi", "fa-IR")])?;
+    } else {
+        xml_empty(w, "w:lang", &[("w:val", "en-US")])?;
+    }
+    xml_empty(w, "w:sz", &[("w:val", &sz_str)])?;
+    xml_empty(w, "w:szCs", &[("w:val", &sz_str)])?;
     if bold {
         xml_empty(w, "w:b", &[])?;
         xml_empty(w, "w:bCs", &[])?;
+    }
+    if italic {
+        xml_empty(w, "w:i", &[])?;
+        xml_empty(w, "w:iCs", &[])?;
+    }
+    if underline {
+        xml_empty(w, "w:u", &[("w:val", "single")])?;
+    }
+    if highlight {
+        xml_empty(w, "w:highlight", &[("w:val", "yellow")])?;
     }
     xml_end(w, "w:rPr")?;
 
@@ -148,11 +175,144 @@ fn write_rtl_paragraph(
         .map_err(|err| CodecError::Xml(err.to_string()))?;
     xml_end(w, "w:t")?;
     xml_end(w, "w:r")?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_styled_paragraph(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    style: &str,
+    text: &str,
+    spans: Option<&[TextSpan]>,
+    dir: ScriptDirection,
+    spec: &ElementStyleSpec,
+    tpl: &TemplateDefinition,
+    keep_next: bool,
+    indent_override: Option<(i64, i64)>,
+) -> Result<(), CodecError> {
+    let (start_twips, end_twips) = indent_override
+        .unwrap_or_else(|| (mm_to_twips(spec.indent_start_mm), mm_to_twips(spec.indent_end_mm)));
+    let start_s = start_twips.to_string();
+    let end_s = end_twips.to_string();
+    let before_s = pt_to_twips(spec.space_before_pt).to_string();
+    let after_s = pt_to_twips(spec.space_after_pt).to_string();
+    let line_s = line_ratio_to_wline(spec.line_height_ratio).to_string();
+
+    xml_start(w, "w:p", &[])?;
+    xml_start(w, "w:pPr", &[])?;
+    xml_empty(w, "w:pStyle", &[("w:val", style)])?;
+    if dir == ScriptDirection::Rtl {
+        xml_empty(w, "w:bidi", &[])?;
+    }
+    xml_empty(w, "w:jc", &[("w:val", align_to_wjc(spec.align))])?;
+    xml_empty(w, "w:ind", &[("w:start", &start_s), ("w:end", &end_s)])?;
+    xml_empty(
+        w,
+        "w:spacing",
+        &[
+            ("w:before", &before_s),
+            ("w:after", &after_s),
+            ("w:line", &line_s),
+            ("w:lineRule", "auto"),
+        ],
+    )?;
+    if keep_next || spec.keep_with_next {
+        xml_empty(w, "w:keepNext", &[])?;
+    }
+    xml_end(w, "w:pPr")?;
+
+    let (cs_font, latin_font) = resolved_fonts(spec, tpl);
+    let (ip_cs_font, ip_latin_font) = resolved_fonts(&tpl.inline_parenthetical, tpl);
+
+    if let Some(spans) = spans.filter(|s| !s.is_empty()) {
+        for sp in spans {
+            let is_ip = sp.marks.contains(&InlineMark::InlineParenthetical);
+            let bold = spec.bold || sp.marks.contains(&InlineMark::Bold);
+            let italic = spec.italic
+                || sp.marks.contains(&InlineMark::Italic)
+                || (is_ip && tpl.inline_parenthetical.italic);
+            let underline = spec.underline || sp.marks.contains(&InlineMark::Underline);
+            let highlight = sp.marks.contains(&InlineMark::Highlight);
+            let sz = pt_to_half_pt(if is_ip {
+                tpl.inline_parenthetical.font_size_pt
+            } else {
+                spec.font_size_pt
+            });
+            let (r_cs, r_latin) = if is_ip {
+                (ip_cs_font, ip_latin_font)
+            } else {
+                (cs_font, latin_font)
+            };
+            write_run(
+                w,
+                &sp.text,
+                r_cs,
+                r_latin,
+                dir,
+                sz,
+                bold,
+                italic,
+                underline,
+                highlight,
+            )?;
+        }
+    } else {
+        write_run(
+            w,
+            text,
+            cs_font,
+            latin_font,
+            dir,
+            pt_to_half_pt(spec.font_size_pt),
+            spec.bold,
+            spec.italic,
+            spec.underline,
+            false,
+        )?;
+    }
+
     xml_end(w, "w:p")?;
     Ok(())
 }
 
-fn write_styles_xml(font: &str) -> Result<Vec<u8>, CodecError> {
+#[allow(clippy::too_many_arguments)]
+fn write_title_paragraph(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    style: &str,
+    text: &str,
+    tpl: &TemplateDefinition,
+    dir: ScriptDirection,
+    jc: &str,
+    bold: bool,
+    size_half_pt: i64,
+) -> Result<(), CodecError> {
+    xml_start(w, "w:p", &[])?;
+    xml_start(w, "w:pPr", &[])?;
+    xml_empty(w, "w:pStyle", &[("w:val", style)])?;
+    if dir == ScriptDirection::Rtl {
+        xml_empty(w, "w:bidi", &[])?;
+    }
+    xml_empty(w, "w:jc", &[("w:val", jc)])?;
+    xml_empty(w, "w:spacing", &[("w:line", "432"), ("w:lineRule", "auto")])?;
+    xml_end(w, "w:pPr")?;
+
+    write_run(
+        w,
+        text,
+        &tpl.default_font_family,
+        &tpl.default_latin_font_family,
+        dir,
+        size_half_pt,
+        bold,
+        false,
+        false,
+        false,
+    )?;
+    xml_end(w, "w:p")?;
+    Ok(())
+}
+
+fn write_styles_xml(tpl: &TemplateDefinition, doc_dir: ScriptDirection) -> Result<Vec<u8>, CodecError> {
     let mut w = Writer::new(Cursor::new(Vec::new()));
     w.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), Some("yes"))))
         .map_err(|e| CodecError::Xml(e.to_string()))?;
@@ -165,40 +325,113 @@ fn write_styles_xml(font: &str) -> Result<Vec<u8>, CodecError> {
         )],
     )?;
 
-    let style_defs = [
-        ("FDActHeading", "Act Heading", true, "28"),
-        ("FDSceneHeading", "Scene Heading", true, "24"),
-        ("FDAction", "Action", false, "24"),
-        ("FDCharacter", "Character", true, "24"),
-        ("FDParenthetical", "Parenthetical", false, "24"),
-        ("FDDialogue", "Dialogue", false, "24"),
-        ("FDStageDirection", "Stage Direction", false, "24"),
-        ("FDTransition", "Transition", true, "24"),
-        ("FDShot", "Shot", true, "24"),
+    let element_styles: [(&str, &str, &ElementStyleSpec); 9] = [
+        ("FDActHeading", "Act Heading", &tpl.act_heading),
+        ("FDSceneHeading", "Scene Heading", &tpl.scene_heading),
+        ("FDAction", "Action", &tpl.action),
+        ("FDCharacter", "Character", &tpl.character),
+        ("FDParenthetical", "Parenthetical", &tpl.parenthetical),
+        ("FDDialogue", "Dialogue", &tpl.dialogue),
+        ("FDStageDirection", "Stage Direction", &tpl.stage_direction),
+        ("FDTransition", "Transition", &tpl.transition),
+        ("FDShot", "Shot", &tpl.shot),
+    ];
+
+    for (id, name, spec) in element_styles {
+        let (cs_font, latin_font) = resolved_fonts(spec, tpl);
+        let sz = pt_to_half_pt(spec.font_size_pt).to_string();
+        let line_s = line_ratio_to_wline(spec.line_height_ratio).to_string();
+        let before_s = pt_to_twips(spec.space_before_pt).to_string();
+        let after_s = pt_to_twips(spec.space_after_pt).to_string();
+
+        xml_start(&mut w, "w:style", &[("w:type", "paragraph"), ("w:styleId", id)])?;
+        xml_empty(&mut w, "w:name", &[("w:val", name)])?;
+        xml_start(&mut w, "w:pPr", &[])?;
+        if doc_dir == ScriptDirection::Rtl {
+            xml_empty(&mut w, "w:bidi", &[])?;
+        }
+        xml_empty(
+            &mut w,
+            "w:spacing",
+            &[
+                ("w:before", &before_s),
+                ("w:after", &after_s),
+                ("w:line", &line_s),
+                ("w:lineRule", "auto"),
+            ],
+        )?;
+        xml_end(&mut w, "w:pPr")?;
+
+        xml_start(&mut w, "w:rPr", &[])?;
+        xml_empty(
+            &mut w,
+            "w:rFonts",
+            &[
+                ("w:ascii", latin_font),
+                ("w:hAnsi", latin_font),
+                ("w:cs", cs_font),
+            ],
+        )?;
+        if doc_dir == ScriptDirection::Rtl {
+            xml_empty(&mut w, "w:rtl", &[])?;
+            xml_empty(&mut w, "w:lang", &[("w:val", "en-US"), ("w:bidi", "fa-IR")])?;
+        } else {
+            xml_empty(&mut w, "w:lang", &[("w:val", "en-US")])?;
+        }
+        xml_empty(&mut w, "w:sz", &[("w:val", &sz)])?;
+        xml_empty(&mut w, "w:szCs", &[("w:val", &sz)])?;
+        if spec.bold {
+            xml_empty(&mut w, "w:b", &[])?;
+            xml_empty(&mut w, "w:bCs", &[])?;
+        }
+        if spec.italic {
+            xml_empty(&mut w, "w:i", &[])?;
+            xml_empty(&mut w, "w:iCs", &[])?;
+        }
+        if spec.underline {
+            xml_empty(&mut w, "w:u", &[("w:val", "single")])?;
+        }
+        xml_end(&mut w, "w:rPr")?;
+        xml_end(&mut w, "w:style")?;
+    }
+
+    let tp_defs = [
         ("FDTitle", "Title", true, "44"),
         ("FDSubtitle", "Subtitle", false, "28"),
         ("FDAuthor", "Author", false, "26"),
         ("FDAdaptor", "Adaptor", false, "22"),
+        ("FDCast", "Cast", false, "22"),
+        ("FDNotes", "Notes", false, "20"),
         ("FDContact", "Contact", false, "20"),
         ("FDDraftDate", "Draft Date", false, "20"),
         ("FDCopyright", "Copyright", false, "20"),
     ];
 
-    for (id, name, bold, sz) in style_defs {
+    for (id, name, bold, sz) in tp_defs {
         xml_start(&mut w, "w:style", &[("w:type", "paragraph"), ("w:styleId", id)])?;
         xml_empty(&mut w, "w:name", &[("w:val", name)])?;
         xml_start(&mut w, "w:pPr", &[])?;
-        xml_empty(&mut w, "w:bidi", &[])?;
+        if doc_dir == ScriptDirection::Rtl {
+            xml_empty(&mut w, "w:bidi", &[])?;
+        }
         xml_empty(&mut w, "w:spacing", &[("w:line", "432"), ("w:lineRule", "auto")])?;
         xml_end(&mut w, "w:pPr")?;
         xml_start(&mut w, "w:rPr", &[])?;
         xml_empty(
             &mut w,
             "w:rFonts",
-            &[("w:ascii", font), ("w:hAnsi", font), ("w:cs", font)],
+            &[
+                ("w:ascii", &tpl.default_latin_font_family),
+                ("w:hAnsi", &tpl.default_latin_font_family),
+                ("w:cs", &tpl.default_font_family),
+            ],
         )?;
-        xml_empty(&mut w, "w:rtl", &[])?;
-        xml_empty(&mut w, "w:lang", &[("w:val", "en-US"), ("w:bidi", "fa-IR")])?;
+        if doc_dir == ScriptDirection::Rtl {
+            xml_empty(&mut w, "w:rtl", &[])?;
+            xml_empty(&mut w, "w:lang", &[("w:val", "en-US"), ("w:bidi", "fa-IR")])?;
+        } else {
+            xml_empty(&mut w, "w:lang", &[("w:val", "en-US")])?;
+        }
         xml_empty(&mut w, "w:sz", &[("w:val", sz)])?;
         xml_empty(&mut w, "w:szCs", &[("w:val", sz)])?;
         if bold {
@@ -213,9 +446,39 @@ fn write_styles_xml(font: &str) -> Result<Vec<u8>, CodecError> {
     Ok(w.into_inner().into_inner())
 }
 
+fn write_borderless_table_start(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    bidi_visual: bool,
+    table_w_twips: i64,
+) -> Result<(), CodecError> {
+    let table_w = table_w_twips.to_string();
+    xml_start(w, "w:tbl", &[])?;
+    xml_start(w, "w:tblPr", &[])?;
+    if bidi_visual {
+        xml_empty(w, "w:bidiVisual", &[])?;
+    }
+    xml_empty(w, "w:tblW", &[("w:w", &table_w), ("w:type", "dxa")])?;
+    xml_start(w, "w:tblBorders", &[])?;
+    for side in [
+        "w:top",
+        "w:left",
+        "w:bottom",
+        "w:right",
+        "w:insideH",
+        "w:insideV",
+    ] {
+        xml_empty(w, side, &[("w:val", "none")])?;
+    }
+    xml_end(w, "w:tblBorders")?;
+    xml_end(w, "w:tblPr")?;
+    Ok(())
+}
+
 fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
-    let preset = LayoutPreset::for_layout(doc.layout_style, doc.paper_size);
-    let font = font_family_name(&doc.font_preset);
+    let tpl = doc.effective_template();
+    let printable_w_mm =
+        (tpl.page_width_mm - tpl.margin_inline_start_mm - tpl.margin_inline_end_mm).max(40.0);
+    let doc_dir = doc.script_direction;
 
     let mut w = Writer::new(Cursor::new(Vec::new()));
     w.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), Some("yes"))))
@@ -230,50 +493,86 @@ fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
     )?;
     xml_start(&mut w, "w:body", &[])?;
 
-    let has_tp = !doc.title_page.title.trim().is_empty() || !doc.title_page.author.trim().is_empty();
+    let has_tp = !doc.title_page.title.trim().is_empty()
+        || !doc.title_page.author.trim().is_empty()
+        || doc
+            .title_page
+            .cast_list
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        || doc
+            .title_page
+            .notes
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+
     if has_tp {
         if !doc.title_page.title.is_empty() {
-            write_rtl_paragraph(
+            write_title_paragraph(
                 &mut w,
                 "FDTitle",
                 &doc.title_page.title,
-                font,
+                &tpl,
+                doc_dir,
                 "center",
-                0,
-                0,
                 true,
-                false,
-                "44",
+                44,
             )?;
         }
         if let Some(ref s) = doc.title_page.subtitle {
-            write_rtl_paragraph(&mut w, "FDSubtitle", s, font, "center", 0, 0, false, false, "28")?;
+            write_title_paragraph(&mut w, "FDSubtitle", s, &tpl, doc_dir, "center", false, 28)?;
         }
         if !doc.title_page.author.is_empty() {
-            write_rtl_paragraph(
+            write_title_paragraph(
                 &mut w,
                 "FDAuthor",
                 &doc.title_page.author,
-                font,
+                &tpl,
+                doc_dir,
                 "center",
-                0,
-                0,
                 false,
-                false,
-                "26",
+                26,
             )?;
         }
         if let Some(ref s) = doc.title_page.adaptor_or_translator {
-            write_rtl_paragraph(&mut w, "FDAdaptor", s, font, "center", 0, 0, false, false, "22")?;
+            write_title_paragraph(&mut w, "FDAdaptor", s, &tpl, doc_dir, "center", false, 22)?;
+        }
+        if let Some(ref s) = doc.title_page.cast_list {
+            if !s.trim().is_empty() {
+                let heading = if doc_dir == ScriptDirection::Rtl {
+                    "شخصیت‌ها:"
+                } else {
+                    "Cast:"
+                };
+                write_title_paragraph(&mut w, "FDCast", heading, &tpl, doc_dir, "start", true, 22)?;
+                for line in s.lines() {
+                    if !line.trim().is_empty() {
+                        write_title_paragraph(
+                            &mut w, "FDCast", line, &tpl, doc_dir, "start", false, 22,
+                        )?;
+                    }
+                }
+            }
+        }
+        if let Some(ref s) = doc.title_page.notes {
+            if !s.trim().is_empty() {
+                for line in s.lines() {
+                    if !line.trim().is_empty() {
+                        write_title_paragraph(
+                            &mut w, "FDNotes", line, &tpl, doc_dir, "start", false, 20,
+                        )?;
+                    }
+                }
+            }
         }
         if let Some(ref s) = doc.title_page.contact {
-            write_rtl_paragraph(&mut w, "FDContact", s, font, "start", 0, 0, false, false, "20")?;
+            write_title_paragraph(&mut w, "FDContact", s, &tpl, doc_dir, "start", false, 20)?;
         }
         if let Some(ref s) = doc.title_page.draft_date {
-            write_rtl_paragraph(&mut w, "FDDraftDate", s, font, "start", 0, 0, false, false, "20")?;
+            write_title_paragraph(&mut w, "FDDraftDate", s, &tpl, doc_dir, "start", false, 20)?;
         }
         if let Some(ref s) = doc.title_page.copyright_note {
-            write_rtl_paragraph(&mut w, "FDCopyright", s, font, "start", 0, 0, false, false, "20")?;
+            write_title_paragraph(&mut w, "FDCopyright", s, &tpl, doc_dir, "start", false, 20)?;
         }
         // Page break after title page
         xml_start(&mut w, "w:p", &[])?;
@@ -283,27 +582,14 @@ fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
         xml_end(&mut w, "w:p")?;
     }
 
-    for block in &doc.blocks {
+    let mut i = 0usize;
+    while i < doc.blocks.len() {
+        let block = &doc.blocks[i];
+
         if block.kind == ElementKind::DualDialogue {
-            let table_w = mm_to_twips(preset.printable_width_mm).to_string();
-            let col_w = (mm_to_twips(preset.printable_width_mm) / 2).to_string();
-            xml_start(&mut w, "w:tbl", &[])?;
-            xml_start(&mut w, "w:tblPr", &[])?;
-            xml_empty(&mut w, "w:bidiVisual", &[])?;
-            xml_empty(&mut w, "w:tblW", &[("w:w", &table_w), ("w:type", "dxa")])?;
-            xml_start(&mut w, "w:tblBorders", &[])?;
-            for side in [
-                "w:top",
-                "w:left",
-                "w:bottom",
-                "w:right",
-                "w:insideH",
-                "w:insideV",
-            ] {
-                xml_empty(&mut w, side, &[("w:val", "none")])?;
-            }
-            xml_end(&mut w, "w:tblBorders")?;
-            xml_end(&mut w, "w:tblPr")?;
+            let table_w = mm_to_twips(printable_w_mm);
+            let col_w = (table_w / 2).to_string();
+            write_borderless_table_start(&mut w, doc_dir == ScriptDirection::Rtl, table_w)?;
             xml_start(&mut w, "w:tr", &[])?;
 
             let empty_cols: (Vec<ScriptBlock>, Vec<ScriptBlock>) = (Vec::new(), Vec::new());
@@ -314,25 +600,34 @@ fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
                 xml_empty(&mut w, "w:tcW", &[("w:w", &col_w), ("w:type", "dxa")])?;
                 xml_end(&mut w, "w:tcPr")?;
                 if col.is_empty() {
-                    write_rtl_paragraph(&mut w, "FDDialogue", "", font, "start", 0, 0, false, false, "24")?;
+                    write_styled_paragraph(
+                        &mut w,
+                        "FDDialogue",
+                        "",
+                        None,
+                        doc_dir,
+                        &tpl.dialogue,
+                        &tpl,
+                        false,
+                        Some((0, 0)),
+                    )?;
                 } else {
                     for inner in col {
-                        let jc = if inner.kind == ElementKind::Character {
-                            "center"
-                        } else {
-                            "start"
-                        };
-                        write_rtl_paragraph(
+                        let inner_dir = doc.resolve_block_dir(inner, &tpl);
+                        let mut spec = tpl.style_for_kind(inner.kind).clone();
+                        if inner.kind == ElementKind::Character {
+                            spec.align = TextAlign::Center;
+                        }
+                        write_styled_paragraph(
                             &mut w,
                             style_id(inner.kind),
                             &inner.text,
-                            font,
-                            jc,
-                            0,
-                            0,
+                            inner.spans.as_deref(),
+                            inner_dir,
+                            &spec,
+                            &tpl,
                             inner.kind == ElementKind::Character,
-                            inner.kind == ElementKind::Character,
-                            "24",
+                            Some((0, 0)),
                         )?;
                     }
                 }
@@ -340,10 +635,99 @@ fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
             }
             xml_end(&mut w, "w:tr")?;
             xml_end(&mut w, "w:tbl")?;
+            i += 1;
             continue;
         }
 
-        let geom = element_geom(&preset, block.kind);
+        if tpl.dialogue_layout == DialogueLayout::InlineHangingColumn
+            && block.kind == ElementKind::Character
+        {
+            let mut j = i + 1;
+            let mut replies = Vec::new();
+            while j < doc.blocks.len() {
+                let next_blk = &doc.blocks[j];
+                if matches!(
+                    next_blk.kind,
+                    ElementKind::Parenthetical | ElementKind::Dialogue
+                ) {
+                    replies.push(next_blk);
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+
+            if !replies.is_empty() {
+                let row_dir = doc.resolve_block_dir(replies[0], &tpl);
+                let speaker_text = if !tpl.speaker_suffix.is_empty()
+                    && !block.text.ends_with(&tpl.speaker_suffix)
+                {
+                    format!("{}{}", block.text, tpl.speaker_suffix)
+                } else {
+                    block.text.clone()
+                };
+
+                let table_w = mm_to_twips(printable_w_mm);
+                let col0_mm = (tpl.speaker_column_mm + tpl.speaker_gutter_mm).max(15.0);
+                let col0_w = mm_to_twips(col0_mm).to_string();
+                let col1_w = mm_to_twips((printable_w_mm - col0_mm).max(20.0)).to_string();
+
+                write_borderless_table_start(&mut w, row_dir == ScriptDirection::Rtl, table_w)?;
+                xml_start(&mut w, "w:tr", &[])?;
+
+                // Speaker cell
+                xml_start(&mut w, "w:tc", &[])?;
+                xml_start(&mut w, "w:tcPr", &[])?;
+                xml_empty(&mut w, "w:tcW", &[("w:w", &col0_w), ("w:type", "dxa")])?;
+                xml_end(&mut w, "w:tcPr")?;
+                write_styled_paragraph(
+                    &mut w,
+                    "FDCharacter",
+                    &speaker_text,
+                    if tpl.speaker_suffix.is_empty() {
+                        block.spans.as_deref()
+                    } else {
+                        None
+                    },
+                    row_dir,
+                    &tpl.character,
+                    &tpl,
+                    false,
+                    Some((0, 0)),
+                )?;
+                xml_end(&mut w, "w:tc")?;
+
+                // Dialogue / parenthetical cell
+                xml_start(&mut w, "w:tc", &[])?;
+                xml_start(&mut w, "w:tcPr", &[])?;
+                xml_empty(&mut w, "w:tcW", &[("w:w", &col1_w), ("w:type", "dxa")])?;
+                xml_end(&mut w, "w:tcPr")?;
+                for r in replies {
+                    let r_dir = doc.resolve_block_dir(r, &tpl);
+                    let r_spec = tpl.style_for_kind(r.kind);
+                    write_styled_paragraph(
+                        &mut w,
+                        style_id(r.kind),
+                        &r.text,
+                        r.spans.as_deref(),
+                        r_dir,
+                        r_spec,
+                        &tpl,
+                        false,
+                        Some((0, 0)),
+                    )?;
+                }
+                xml_end(&mut w, "w:tc")?;
+
+                xml_end(&mut w, "w:tr")?;
+                xml_end(&mut w, "w:tbl")?;
+                i = j;
+                continue;
+            }
+        }
+
+        let dir = doc.resolve_block_dir(block, &tpl);
+        let spec = tpl.style_for_kind(block.kind);
         let keep_next = matches!(
             block.kind,
             ElementKind::ActHeading
@@ -351,34 +735,40 @@ fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
                 | ElementKind::Character
                 | ElementKind::Parenthetical
         );
-        let size = if block.kind == ElementKind::ActHeading {
-            "28"
-        } else {
-            "24"
-        };
-        write_rtl_paragraph(
+        write_styled_paragraph(
             &mut w,
             style_id(block.kind),
             &block.text,
-            font,
-            align_to_wjc(geom.align),
-            mm_to_twips(geom.inset_start_mm),
-            mm_to_twips(geom.inset_end_mm),
-            geom.bold,
+            block.spans.as_deref(),
+            dir,
+            spec,
+            &tpl,
             keep_next,
-            size,
+            None,
         )?;
+        i += 1;
     }
 
-    // Section properties (RTL A4/Letter margins: inline-start = right, inline-end = left).
-    let pg_w = mm_to_twips(preset.page_width_mm).to_string();
-    let pg_h = mm_to_twips(preset.page_height_mm).to_string();
-    let m_top = mm_to_twips(preset.margin_top_mm).to_string();
-    let m_bottom = mm_to_twips(preset.margin_bottom_mm).to_string();
-    let m_right = mm_to_twips(preset.margin_inline_start_mm).to_string();
-    let m_left = mm_to_twips(preset.margin_inline_end_mm).to_string();
+    // Section properties (RTL/LTR A4/Letter margins).
+    let pg_w = mm_to_twips(tpl.page_width_mm).to_string();
+    let pg_h = mm_to_twips(tpl.page_height_mm).to_string();
+    let m_top = mm_to_twips(tpl.margin_top_mm).to_string();
+    let m_bottom = mm_to_twips(tpl.margin_bottom_mm).to_string();
+    let (m_right, m_left) = if doc_dir == ScriptDirection::Rtl {
+        (
+            mm_to_twips(tpl.margin_inline_start_mm).to_string(),
+            mm_to_twips(tpl.margin_inline_end_mm).to_string(),
+        )
+    } else {
+        (
+            mm_to_twips(tpl.margin_inline_end_mm).to_string(),
+            mm_to_twips(tpl.margin_inline_start_mm).to_string(),
+        )
+    };
     xml_start(&mut w, "w:sectPr", &[])?;
-    xml_empty(&mut w, "w:bidi", &[])?;
+    if doc_dir == ScriptDirection::Rtl {
+        xml_empty(&mut w, "w:bidi", &[])?;
+    }
     xml_empty(&mut w, "w:pgSz", &[("w:w", &pg_w), ("w:h", &pg_h)])?;
     xml_empty(
         &mut w,
@@ -398,8 +788,8 @@ fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
 }
 
 pub fn export_docx(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
-    let font = font_family_name(&doc.font_preset);
-    let styles_xml = write_styles_xml(font)?;
+    let tpl = doc.effective_template();
+    let styles_xml = write_styles_xml(&tpl, doc.script_direction)?;
     let document_xml = write_document_xml(doc)?;
 
     let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -525,6 +915,8 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
         contact: None,
         draft_date: None,
         copyright_note: None,
+        cast_list: None,
+        notes: None,
     };
     let mut blocks: Vec<ScriptBlock> = Vec::new();
 
@@ -614,6 +1006,8 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                                     synopsis: None,
                                     color_tag: None,
                                     dual_columns: None,
+                                    dir: None,
+                                    spans: None,
                                 });
                             }
                             continue;
@@ -645,6 +1039,8 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                                     synopsis: None,
                                     color_tag: None,
                                     dual_columns: None,
+                                    dir: None,
+                                    spans: None,
                                 });
                             }
                         }
@@ -668,6 +1064,8 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                                 synopsis: None,
                                 color_tag: None,
                                 dual_columns: Some(Box::new((col0, col1))),
+                                dir: None,
+                                spans: None,
                             });
                         }
                     }
@@ -691,12 +1089,16 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
         blocks,
         beats: Vec::new(),
         custom_smart_type: Vec::new(),
+        script_direction: ScriptDirection::Rtl,
+        template_id: default_template_id_for_layout(LayoutStyle::FinalDraftRtlBlock).into(),
+        custom_template: None,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::BlockDirection;
 
     fn blk(id: &str, kind: ElementKind, text: &str) -> ScriptBlock {
         ScriptBlock {
@@ -707,6 +1109,8 @@ mod tests {
             synopsis: None,
             color_tag: None,
             dual_columns: None,
+            dir: None,
+            spans: None,
         }
     }
 
@@ -726,6 +1130,8 @@ mod tests {
                 contact: Some("info@example.ir".into()),
                 draft_date: Some("۱۴۰۵/۱۰/۰۱".into()),
                 copyright_note: None,
+                cast_list: None,
+                notes: None,
             },
             blocks: vec![
                 blk("b0", ElementKind::ActHeading, "پرده اول"),
@@ -735,7 +1141,7 @@ mod tests {
                 blk("b4", ElementKind::Parenthetical, "(با تردید)"),
                 blk("b5", ElementKind::Dialogue, "باید همین الان برویم."),
                 blk("b6", ElementKind::StageDirection, "در باز می‌شود."),
-                blk("b7", ElementKind::Shot, "نمای نزدیک فنجان"),
+                blk("b7", ElementKind::Shot, "نمای نزدیک دست"),
                 blk("b8", ElementKind::Transition, "برش به:"),
                 ScriptBlock {
                     id: "b9".into(),
@@ -754,10 +1160,15 @@ mod tests {
                             blk("dr2", ElementKind::Dialogue, "صبر کن."),
                         ],
                     ))),
+                    dir: None,
+                    spans: None,
                 },
             ],
             beats: vec![],
             custom_smart_type: vec![],
+            script_direction: ScriptDirection::Rtl,
+            template_id: "final_draft_rtl_block".into(),
+            custom_template: None,
         }
     }
 
@@ -786,6 +1197,72 @@ mod tests {
         assert!(xml.contains(r#"w:cs="Vazirmatn""#), "missing w:cs Vazirmatn");
         assert!(xml.contains("<w:bidiVisual/>"), "missing <w:bidiVisual/>");
         assert!(xml.contains("کافه نادری"), "missing Persian title text");
+    }
+
+    #[test]
+    fn multilingual_docx_omits_bidi_on_ltr_and_emits_inline_parenthetical_italic() {
+        let mut doc = sample_doc();
+        doc.template_id = "documentary_multilingual".into();
+        doc.title_page.cast_list = Some("سارا: راوی\nJOHN: Witness".into());
+        doc.title_page.notes = Some("یادداشت".into());
+
+        let mut fa_dial = blk("fa_d", ElementKind::Dialogue, "باید (به آرامی) برویم.");
+        fa_dial.dir = Some(BlockDirection::Rtl);
+        fa_dial.spans = Some(vec![
+            TextSpan {
+                text: "باید ".into(),
+                marks: vec![],
+            },
+            TextSpan {
+                text: "(به آرامی)".into(),
+                marks: vec![InlineMark::InlineParenthetical, InlineMark::Italic],
+            },
+            TextSpan {
+                text: " برویم.".into(),
+                marks: vec![],
+            },
+        ]);
+
+        let mut en_char = blk("en_c", ElementKind::Character, "JOHN");
+        en_char.dir = Some(BlockDirection::Ltr);
+
+        let mut en_dial = blk("en_d", ElementKind::Dialogue, "Hello world.");
+        en_dial.dir = Some(BlockDirection::Ltr);
+
+        doc.blocks = vec![blk("fa_c", ElementKind::Character, "سارا"), fa_dial, en_char, en_dial];
+
+        let bytes = export_docx(&doc).expect("export multilingual docx");
+        let mut zip = ZipArchive::new(Cursor::new(&bytes)).expect("open zip");
+        let mut xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+
+        assert!(xml.contains("شخصیت‌ها:"));
+        assert!(xml.contains("JOHN: Witness"));
+        assert!(xml.contains("<w:i/>"), "missing italic for inline parenthetical");
+        assert!(xml.contains(r#"w:cs="B Lotus""#));
+        assert!(xml.contains(r#"w:ascii="Calibri""#));
+
+        // Verify RTL row has <w:bidi/> and LTR row omits <w:bidi/> / <w:rtl/>.
+        let hello_idx = xml.find("Hello world.").expect("Hello world present");
+        let hello_p_start = xml[..hello_idx].rfind("<w:p>").expect("p start");
+        let hello_p_end = xml[hello_idx..].find("</w:p>").expect("p end") + hello_idx;
+        let hello_p = &xml[hello_p_start..hello_p_end];
+        assert!(
+            !hello_p.contains("<w:bidi/>") && !hello_p.contains("<w:rtl/>"),
+            "LTR paragraph must omit <w:bidi/> and <w:rtl/>: {hello_p}"
+        );
+
+        let fa_idx = xml.find("(به آرامی)").expect("Persian inline paren present");
+        let fa_p_start = xml[..fa_idx].rfind("<w:p>").expect("p start");
+        let fa_p_end = xml[fa_idx..].find("</w:p>").expect("p end") + fa_idx;
+        let fa_p = &xml[fa_p_start..fa_p_end];
+        assert!(
+            fa_p.contains("<w:bidi/>") && fa_p.contains("<w:rtl/>"),
+            "RTL paragraph must include <w:bidi/> and <w:rtl/>: {fa_p}"
+        );
     }
 
     #[test]

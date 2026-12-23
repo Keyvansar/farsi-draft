@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Plus } from "lucide-react";
+import { resolveTextDirection } from "../ipc/persianLocal";
 import type { PaginationMap, ScriptBlock } from "../ipc/types";
 import type { Locale } from "../i18n/messages";
 import { formatNumber, MESSAGES } from "../i18n/messages";
@@ -112,7 +113,7 @@ export function SceneNavigator({
         <div className="navigator-filter-wrap">
           <input
             type="search"
-            dir="auto"
+            dir={resolveTextDirection(filter, dir)}
             className="navigator-filter"
             placeholder={t.navigatorFilterPlaceholder}
             value={filter}

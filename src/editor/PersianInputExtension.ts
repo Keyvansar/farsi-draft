@@ -70,6 +70,9 @@ function buildZwnjDecorations(doc: EditorState["doc"], showDots: boolean): Decor
 
 export interface PersianInputOptions {
   initialShowZwnjDots: boolean;
+  getAutoZwnjEnabled?: () => boolean;
+  getNormalizeEnabled?: () => boolean;
+  getAutoInlineParenthetical?: () => boolean;
 }
 
 export const PersianInputExtension = Extension.create<PersianInputOptions>({
@@ -77,6 +80,9 @@ export const PersianInputExtension = Extension.create<PersianInputOptions>({
   addOptions() {
     return {
       initialShowZwnjDots: false,
+      getAutoZwnjEnabled: () => true,
+      getNormalizeEnabled: () => true,
+      getAutoInlineParenthetical: () => true,
     };
   },
   addKeyboardShortcuts() {
@@ -115,7 +121,8 @@ export const PersianInputExtension = Extension.create<PersianInputOptions>({
     };
   },
   addProseMirrorPlugins() {
-    const initialShow = this.options.initialShowZwnjDots;
+    const options = this.options;
+    const initialShow = options.initialShowZwnjDots;
 
     const revertPlugin = new Plugin<PendingZwnjRevert | null>({
       key: zwnjRevertPluginKey,
@@ -141,17 +148,58 @@ export const PersianInputExtension = Extension.create<PersianInputOptions>({
         handleTextInput(view, from, to, text) {
           if (view.composing) return false;
 
-          const $from = view.state.doc.resolve(from);
-          const textBeforeInNode = $from.parent.textBetween(0, $from.parentOffset, "", "");
-          const charBefore = textBeforeInNode.slice(-1);
-          const normalized = normalizeInputChunk(text, charBefore);
+          if (options.getNormalizeEnabled?.() !== false) {
+            const $from = view.state.doc.resolve(from);
+            const textBeforeInNode = $from.parent.textBetween(0, $from.parentOffset, "", "");
+            const charBefore = textBeforeInNode.slice(-1);
+            const normalized = normalizeInputChunk(text, charBefore);
 
-          if (normalized !== text && text !== " ") {
-            view.dispatch(view.state.tr.insertText(normalized, from, to));
-            return true;
+            if (normalized !== text && text !== " ") {
+              view.dispatch(view.state.tr.insertText(normalized, from, to));
+              return true;
+            }
+          }
+
+          if (text === ")" && options.getAutoInlineParenthetical?.() !== false) {
+            const $from = view.state.doc.resolve(from);
+            const inlineParenMark = view.state.schema.marks.inlineParenthetical;
+            if (
+              inlineParenMark &&
+              $from.parent.type.name === "scriptBlock" &&
+              $from.parent.attrs.kind === "dialogue"
+            ) {
+              // Insert `)` first in its own history step so Ctrl+Z removes only the styling mark
+              view.dispatch(
+                view.state.tr.insertText(")", from, to).setMeta(zwnjRevertPluginKey, null)
+              );
+
+              const afterState = view.state;
+              const $cursor = afterState.selection.$from;
+              const beforeCursor = $cursor.parent.textBetween(0, $cursor.parentOffset, "", "");
+              const closeIdx = beforeCursor.lastIndexOf(")");
+              if (closeIdx > 0) {
+                const openIdx = beforeCursor.lastIndexOf("(", closeIdx - 1);
+                if (openIdx !== -1) {
+                  const inner = beforeCursor.slice(openIdx + 1, closeIdx);
+                  if (inner.length >= 1 && !inner.includes("(") && !inner.includes(")")) {
+                    const parentStart = $cursor.start();
+                    const openDocPos = parentStart + openIdx;
+                    const closeDocPos = parentStart + closeIdx + 1;
+                    const markTr = closeHistory(
+                      afterState.tr.addMark(openDocPos, closeDocPos, inlineParenMark.create())
+                    ).removeStoredMark(inlineParenMark);
+                    view.dispatch(markTr);
+                  }
+                }
+              }
+              return true;
+            }
           }
 
           if (text === " ") {
+            if (options.getAutoZwnjEnabled?.() === false) {
+              return false;
+            }
             // Insert space first in its own history step, then apply Auto-ZWNJ as a separate discrete step
             const insertSpaceTr = view.state.tr
               .insertText(" ", from, to)

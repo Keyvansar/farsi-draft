@@ -38,6 +38,34 @@ export function isPersianChar(ch: string): boolean {
   return (cp >= 0x0600 && cp <= 0x06ff) || (cp >= 0xfb50 && cp <= 0xfdff) || (cp >= 0xfe70 && cp <= 0xfeff);
 }
 
+/**
+ * Determines strong text direction from first strong RTL/Latin character.
+ * Returns `fallbackDir` when text is empty or contains only neutral chars (spaces, digits, punctuation).
+ */
+export function resolveTextDirection(
+  text: string,
+  fallbackDir: "rtl" | "ltr"
+): "rtl" | "ltr" {
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (
+      (cp >= 0x0590 && cp <= 0x08ff) ||
+      (cp >= 0xfb50 && cp <= 0xfdff) ||
+      (cp >= 0xfe70 && cp <= 0xfeff)
+    ) {
+      return "rtl";
+    }
+    if (
+      (cp >= 0x0041 && cp <= 0x005a) ||
+      (cp >= 0x0061 && cp <= 0x007a) ||
+      (cp >= 0x00c0 && cp <= 0x024f)
+    ) {
+      return "ltr";
+    }
+  }
+  return fallbackDir;
+}
+
 function isWordChar(ch: string): boolean {
   return isPersianChar(ch) || ch === ZWNJ;
 }

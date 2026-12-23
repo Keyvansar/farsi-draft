@@ -390,6 +390,8 @@ mod tests {
                 contact: None,
                 draft_date: None,
                 copyright_note: None,
+                cast_list: None,
+                notes: None,
             },
             blocks: vec![ScriptBlock {
                 id: "1".into(),
@@ -407,6 +409,8 @@ mod tests {
                         synopsis: None,
                         color_tag: None,
                         dual_columns: None,
+                        dir: None,
+                        spans: None,
                     }],
                     vec![ScriptBlock {
                         id: "1r".into(),
@@ -416,11 +420,18 @@ mod tests {
                         synopsis: None,
                         color_tag: None,
                         dual_columns: None,
+                        dir: None,
+                        spans: None,
                     }],
                 ))),
+                dir: None,
+                spans: None,
             }],
             beats: vec![],
             custom_smart_type: vec![],
+            script_direction: crate::model::ScriptDirection::Rtl,
+            template_id: "final_draft_rtl_block".into(),
+            custom_template: None,
         };
 
         let report = clean_document_hygiene(&mut doc);

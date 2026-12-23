@@ -11,7 +11,7 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
-import { generateId } from "../ipc/persianLocal";
+import { generateId, resolveTextDirection } from "../ipc/persianLocal";
 import type { BeatCard, ScriptBlock } from "../ipc/types";
 import {
   CARD_COLOR_TAGS,
@@ -303,7 +303,7 @@ export function BeatBoardView({
               <span className="form-label">{t.beatTitleLabel}</span>
               <input
                 type="text"
-                dir="auto"
+                dir={resolveTextDirection(draftTitle, dir)}
                 className="form-input"
                 value={draftTitle}
                 placeholder={t.beatTitlePlaceholder}
@@ -339,7 +339,7 @@ export function BeatBoardView({
           <label className="form-field">
             <span className="form-label">{t.beatBodyLabel}</span>
             <textarea
-              dir="auto"
+              dir={resolveTextDirection(draftBody, dir)}
               rows={2}
               className="form-textarea"
               value={draftBody}

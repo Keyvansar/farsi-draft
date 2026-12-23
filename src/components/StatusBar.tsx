@@ -45,7 +45,7 @@ export function StatusBar({
       <div className="status-group">
         <span className="status-accent">{ELEMENT_LABELS[locale][activeElement]}</span>
         <span dir="ltr" className="kbd-hint">
-          Tab / Shift+Tab / Enter / Shift+Space / Ctrl+D / Ctrl+1..7 / Ctrl+S / Ctrl+B
+          Tab / Shift+Tab / Enter / Shift+Space / Ctrl+B·I·U / Ctrl+D / Ctrl+F / Ctrl+\ / Ctrl+,
         </span>
       </div>
 

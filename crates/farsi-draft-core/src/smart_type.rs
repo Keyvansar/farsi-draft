@@ -268,6 +268,8 @@ mod tests {
             synopsis: None,
             color_tag: None,
             dual_columns: None,
+            dir: None,
+            spans: None,
         }
     }
 
@@ -287,10 +289,15 @@ mod tests {
                 contact: None,
                 draft_date: None,
                 copyright_note: None,
+                cast_list: None,
+                notes: None,
             },
             blocks,
             beats: vec![],
             custom_smart_type: vec![("character".into(), "نگهبان".into())],
+            script_direction: crate::model::ScriptDirection::Rtl,
+            template_id: "final_draft_rtl_block".into(),
+            custom_template: None,
         }
     }
 

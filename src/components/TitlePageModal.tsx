@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { resolveTextDirection } from "../ipc/persianLocal";
 import type { TitlePage } from "../ipc/types";
 import { MESSAGES, type Locale } from "../i18n/messages";
 import { StudioDialog } from "./StudioDialog";
@@ -36,6 +37,8 @@ export function TitlePageModal({
   const [draftDate, setDraftDate] = useState(titlePage.draft_date ?? "");
   const [contact, setContact] = useState(titlePage.contact ?? "");
   const [copyrightNote, setCopyrightNote] = useState(titlePage.copyright_note ?? "");
+  const [castList, setCastList] = useState(titlePage.cast_list ?? "");
+  const [notes, setNotes] = useState(titlePage.notes ?? "");
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -48,6 +51,8 @@ export function TitlePageModal({
       setDraftDate(titlePage.draft_date ?? "");
       setContact(titlePage.contact ?? "");
       setCopyrightNote(titlePage.copyright_note ?? "");
+      setCastList(titlePage.cast_list ?? "");
+      setNotes(titlePage.notes ?? "");
       setErrors([]);
     }
   }, [open, titlePage]);
@@ -76,6 +81,8 @@ export function TitlePageModal({
         draft_date: emptyToNull(draftDate),
         contact: emptyToNull(contact),
         copyright_note: emptyToNull(copyrightNote),
+        cast_list: emptyToNull(castList),
+        notes: emptyToNull(notes),
       });
       onClose();
     } catch (err) {
@@ -141,7 +148,7 @@ export function TitlePageModal({
                 ref={titleInputRef}
                 id="tp-title"
                 type="text"
-                dir="auto"
+                dir={resolveTextDirection(title, dir)}
                 className="form-input"
                 value={title}
                 aria-invalid={errors.includes(t.tpTitleRequired)}
@@ -157,7 +164,7 @@ export function TitlePageModal({
               <input
                 id="tp-subtitle"
                 type="text"
-                dir="auto"
+                dir={resolveTextDirection(subtitle, dir)}
                 className="form-input"
                 value={subtitle}
                 onChange={(e) => setSubtitle(e.target.value)}
@@ -170,7 +177,7 @@ export function TitlePageModal({
                 <input
                   id="tp-author"
                   type="text"
-                  dir="auto"
+                  dir={resolveTextDirection(author, dir)}
                   className="form-input"
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
@@ -182,7 +189,7 @@ export function TitlePageModal({
                 <input
                   id="tp-adaptor"
                   type="text"
-                  dir="auto"
+                  dir={resolveTextDirection(adaptor, dir)}
                   className="form-input"
                   value={adaptor}
                   onChange={(e) => setAdaptor(e.target.value)}
@@ -200,7 +207,7 @@ export function TitlePageModal({
                 <input
                   id="tp-draft-date"
                   type="text"
-                  dir="auto"
+                  dir={resolveTextDirection(draftDate, dir)}
                   className="form-input"
                   value={draftDate}
                   onChange={(e) => setDraftDate(e.target.value)}
@@ -212,7 +219,7 @@ export function TitlePageModal({
                 <input
                   id="tp-contact"
                   type="text"
-                  dir="auto"
+                  dir={resolveTextDirection(contact, dir)}
                   className="form-input"
                   value={contact}
                   onChange={(e) => setContact(e.target.value)}
@@ -225,10 +232,34 @@ export function TitlePageModal({
               <input
                 id="tp-copyright"
                 type="text"
-                dir="auto"
+                dir={resolveTextDirection(copyrightNote, dir)}
                 className="form-input"
                 value={copyrightNote}
                 onChange={(e) => setCopyrightNote(e.target.value)}
+              />
+            </label>
+
+            <label className="form-field" htmlFor="tp-cast-list">
+              <span className="form-label">{t.tpCastList}</span>
+              <textarea
+                id="tp-cast-list"
+                rows={3}
+                dir={resolveTextDirection(castList, dir)}
+                className="form-textarea"
+                value={castList}
+                onChange={(e) => setCastList(e.target.value)}
+              />
+            </label>
+
+            <label className="form-field" htmlFor="tp-notes">
+              <span className="form-label">{t.tpNotes}</span>
+              <textarea
+                id="tp-notes"
+                rows={2}
+                dir={resolveTextDirection(notes, dir)}
+                className="form-textarea"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
               />
             </label>
           </fieldset>

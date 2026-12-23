@@ -1,3 +1,4 @@
 fn main() {
-    typst_bake::rebuild_if_changed();
+    println!("cargo:rerun-if-changed=templates/script.typ");
+    println!("cargo:rerun-if-changed=../../assets/fonts/ttf");
 }

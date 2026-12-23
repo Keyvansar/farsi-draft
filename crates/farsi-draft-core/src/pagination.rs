@@ -140,7 +140,8 @@ fn push_item(pages: &mut Vec<PageSlice>, item: RenderedPageItem) {
 }
 
 pub fn paginate_document(doc: &ScriptDocument) -> PaginationMap {
-    let preset = LayoutPreset::for_layout(doc.layout_style, doc.paper_size);
+    let tpl = doc.effective_template();
+    let preset = LayoutPreset::from_template(&tpl);
     let char_w = avg_char_width_mm(&doc.font_preset);
     let lpp = preset.lines_per_page.max(6);
     let keep_min = preset.keep_with_next_min_lines.max(1);
@@ -360,7 +361,10 @@ pub fn paginate_document(doc: &ScriptDocument) -> PaginationMap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ElementKind, LayoutStyle, PaperSize, ScriptBlock, ScriptMode, TitlePage};
+    use crate::model::{
+        default_template_id_for_layout, ElementKind, LayoutStyle, PaperSize, ScriptBlock,
+        ScriptDirection, ScriptMode, TitlePage,
+    };
 
     fn blk(id: &str, kind: ElementKind, text: &str) -> ScriptBlock {
         ScriptBlock {
@@ -371,6 +375,8 @@ mod tests {
             synopsis: None,
             color_tag: None,
             dual_columns: None,
+            dir: None,
+            spans: None,
         }
     }
 
@@ -390,10 +396,15 @@ mod tests {
                 contact: None,
                 draft_date: None,
                 copyright_note: None,
+                cast_list: None,
+                notes: None,
             },
             blocks,
             beats: vec![],
             custom_smart_type: vec![],
+            script_direction: ScriptDirection::Rtl,
+            template_id: default_template_id_for_layout(style).into(),
+            custom_template: None,
         }
     }
 

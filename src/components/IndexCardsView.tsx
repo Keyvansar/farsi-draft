@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Plus } from "lucide-react";
+import { resolveTextDirection } from "../ipc/persianLocal";
 import type { PaginationMap, ScriptBlock } from "../ipc/types";
 import {
   CARD_COLOR_TAGS,
@@ -123,7 +124,7 @@ export function IndexCardsView({
       <div className="view-controls">
         <input
           type="search"
-          dir="auto"
+          dir={resolveTextDirection(query, dir)}
           className="form-input view-search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -237,7 +238,7 @@ export function IndexCardsView({
                   <span className="card-field-label">{t.sceneHeadingLabel}</span>
                   <input
                     type="text"
-                    dir="auto"
+                    dir={resolveTextDirection(block.text, dir)}
                     className="form-input form-input--compact"
                     value={block.text}
                     placeholder={t.untitled}
@@ -248,7 +249,7 @@ export function IndexCardsView({
                 <label className="card-field">
                   <span className="card-field-label">{t.sceneSynopsisLabel}</span>
                   <textarea
-                    dir="auto"
+                    dir={resolveTextDirection(block.synopsis ?? "", dir)}
                     rows={3}
                     className="form-textarea form-textarea--compact"
                     value={block.synopsis ?? ""}

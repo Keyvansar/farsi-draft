@@ -5,6 +5,7 @@ import type {
   DocumentMetaPatch,
   ExportFormat,
   ExportResultDto,
+  FontCatalogEntry,
   HygieneResponseDto,
   ImportFormat,
   LayoutStyle,
@@ -18,6 +19,7 @@ import type {
   SmartTypeCategory,
   SnapshotMeta,
   SyncResponseDto,
+  TemplateDefinition,
   ZwnjSuggestion,
 } from "./types";
 
@@ -67,15 +69,17 @@ export const ipc = {
   newProject(
     mode: ScriptMode,
     layoutStyle: LayoutStyle,
-    template: ProjectTemplate = "blank"
+    template: ProjectTemplate = "blank",
+    templateId?: string | null
   ): Promise<ProjectStateDto> {
     return isTauriRuntime()
       ? invoke<ProjectStateDto>("new_project", {
           mode,
           layout_style: layoutStyle,
           template,
+          template_id: templateId ?? null,
         })
-      : getFallback().then((fb) => fb.newProject(mode, layoutStyle, template));
+      : getFallback().then((fb) => fb.newProject(mode, layoutStyle, template, templateId));
   },
 
   openProject(path: string): Promise<ProjectStateDto> {
@@ -206,5 +210,37 @@ export const ipc = {
     return isTauriRuntime()
       ? invoke<ProjectStateDto>("import_document", { format, path })
       : getFallback().then((fb) => fb.importDocument());
+  },
+
+  listSystemFonts(): Promise<FontCatalogEntry[]> {
+    return isTauriRuntime()
+      ? invoke<FontCatalogEntry[]>("list_system_fonts")
+      : getFallback().then((fb) => fb.listSystemFonts());
+  },
+
+  listTemplates(): Promise<TemplateDefinition[]> {
+    return isTauriRuntime()
+      ? invoke<TemplateDefinition[]>("list_templates")
+      : getFallback().then((fb) => fb.listTemplates());
+  },
+
+  saveCustomTemplate(template: TemplateDefinition): Promise<TemplateDefinition[]> {
+    return isTauriRuntime()
+      ? invoke<TemplateDefinition[]>("save_custom_template", { template })
+      : getFallback().then((fb) => fb.saveCustomTemplate(template));
+  },
+
+  deleteCustomTemplate(templateId: string): Promise<TemplateDefinition[]> {
+    return isTauriRuntime()
+      ? invoke<TemplateDefinition[]>("delete_custom_template", {
+          template_id: templateId,
+        })
+      : getFallback().then((fb) => fb.deleteCustomTemplate(templateId));
+  },
+
+  updateCustomSmartType(entries: [string, string][]): Promise<ProjectStateDto> {
+    return isTauriRuntime()
+      ? invoke<ProjectStateDto>("update_custom_smart_type", { entries })
+      : getFallback().then((fb) => fb.updateCustomSmartType(entries));
   },
 };

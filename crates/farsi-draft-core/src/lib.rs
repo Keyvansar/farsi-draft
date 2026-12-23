@@ -3,13 +3,14 @@
 
 pub mod analytics;
 pub mod codecs;
+pub mod fonts;
 pub mod model;
 pub mod pagination;
 pub mod persian;
 pub mod smart_type;
 pub mod storage;
 
-/// Phase 0 smoke check delegating to the single `typst-bake` call site in `codecs::pdf_typst`.
+/// Smoke check delegating to the single Typst PDF renderer in `codecs::pdf_typst`.
 pub fn smoke_render_pdf() -> Result<Vec<u8>, String> {
     let doc = model::ScriptDocument {
         id: "smoke".into(),
@@ -26,10 +27,15 @@ pub fn smoke_render_pdf() -> Result<Vec<u8>, String> {
             contact: None,
             draft_date: None,
             copyright_note: None,
+            cast_list: None,
+            notes: None,
         },
         blocks: vec![],
         beats: vec![],
         custom_smart_type: vec![],
+        script_direction: model::ScriptDirection::Rtl,
+        template_id: "final_draft_rtl_block".into(),
+        custom_template: None,
     };
     codecs::pdf_typst::export_pdf(&doc).map_err(|e| e.to_string())
 }

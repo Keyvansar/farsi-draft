@@ -108,7 +108,7 @@ test("Script editor typing, Tab/Enter state machine, Shift+Space ZWNJ & layout p
 
   // Switch to Stage Play & Iranian Classic preset
   await page.getByRole("button", { name: "نمایشنامه" }).click();
-  await page.getByLabel("قالب مدرن").selectOption("iranian_classic_inline");
+  await page.getByLabel("قالب‌ها", { exact: true }).selectOption("iranian_classic_inline");
   await expect(page.locator(".script-sheet")).toHaveAttribute(
     "data-layout-style",
     "iranian_classic_inline"
@@ -348,13 +348,13 @@ test("SmartType popover selection & Hygiene toast feedback", async ({ page }) =>
   await expect(page.locator('.status-bar [role="status"]')).toContainText("متن پاکیزه است");
 });
 
-test("Global Ctrl+S / Ctrl+B shortcuts & Beat Board inline edit/delete + axe", async ({ page }) => {
-  // Ctrl+B toggles Scene Navigator
+test("Global Ctrl+S / Ctrl+\\ shortcuts & Beat Board inline edit/delete + axe", async ({ page }) => {
+  // Ctrl+\ toggles Scene Navigator (Ctrl+B is reserved for Bold)
   const navBtn = page.getByRole("button", { name: "فهرست صحنه‌ها" });
   await expect(navBtn).toHaveAttribute("aria-pressed", "true");
-  await page.keyboard.press("Control+b");
+  await page.keyboard.press("Control+\\");
   await expect(navBtn).toHaveAttribute("aria-pressed", "false");
-  await page.keyboard.press("Control+b");
+  await page.keyboard.press("Control+\\");
   await expect(navBtn).toHaveAttribute("aria-pressed", "true");
 
   // Ctrl+S triggers save and keeps saved status
@@ -378,4 +378,158 @@ test("Global Ctrl+S / Ctrl+B shortcuts & Beat Board inline edit/delete + axe", a
 
   await editedBeat.getByRole("button", { name: "حذف" }).click();
   await expect(page.locator(".beat-card", { hasText: "ضرباهنگ ویرایش‌شده" })).toHaveCount(0);
+});
+
+test("UI language switch never flips play script direction & Farsi fields default RTL", async ({
+  page,
+}) => {
+  // Empty search input in SceneNavigator must compute RTL in Farsi mode
+  const navSearch = page.locator(".navigator-filter");
+  await expect(navSearch).toBeVisible();
+  expect(await navSearch.evaluate((el) => getComputedStyle(el).direction)).toBe("rtl");
+
+  // Empty inputs in Title Page modal must compute RTL in Farsi mode
+  await page.getByRole("button", { name: "صفحه عنوان" }).click();
+  const tpDialog = page.locator("dialog.studio-dialog");
+  await expect(tpDialog).toBeVisible();
+  expect(
+    await tpDialog.locator("#tp-subtitle").evaluate((el) => getComputedStyle(el).direction)
+  ).toBe("rtl");
+  await tpDialog.getByRole("button", { name: "انصراف" }).click();
+
+  // Switch UI language to English -> UI flips LTR, play sheet stays RTL
+  await page.getByRole("button", { name: /زبان رابط کاربری/ }).click();
+  await page.getByRole("button", { name: "English" }).click();
+  await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.locator(".script-sheet")).toHaveAttribute("dir", "rtl");
+  await expect(page.locator(".canvas-scroller")).toHaveAttribute("dir", "rtl");
+});
+
+test("TopMenuBar navigation, Find & Replace & axe check", async ({ page }) => {
+  const menuBar = page.getByRole("menubar");
+  await expect(menuBar).toBeVisible();
+
+  const barAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(barAxe.violations, JSON.stringify(barAxe.violations, null, 2)).toEqual([]);
+
+  // Open File menu and close with Escape
+  await menuBar.getByRole("menuitem", { name: "فایل" }).click();
+  await expect(page.locator(".menu-dropdown")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".menu-dropdown")).toHaveCount(0);
+
+  // Open Find & Replace with Ctrl+F and find 'سارا'
+  await page.keyboard.press("Control+f");
+  const findBar = page.locator(".find-replace-bar");
+  await expect(findBar).toBeVisible();
+  const findInput = findBar.locator(".find-input");
+  expect(await findInput.evaluate((el) => getComputedStyle(el).direction)).toBe("rtl");
+  await findInput.fill("سارا");
+  await findInput.press("Enter");
+  await expect(findBar.locator(".find-match-counter")).toContainText("از");
+  await findBar.press("Escape");
+  await expect(findBar).toHaveCount(0);
+});
+
+test("Built-in Documentary (multilingual) & Moscow templates + auto-dir + auto inline parenthetical", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "جدید" }).click();
+  await page.getByRole("menuitem", { name: "سند خالی" }).click();
+
+  // Apply The Documentary (Multilingual) template
+  await page.getByLabel("قالب‌ها", { exact: true }).selectOption("documentary_multilingual");
+  const sheet = page.locator(".script-sheet");
+  await expect(sheet).toHaveAttribute("data-dialogue-layout", "inline_hanging_column");
+  await expect(sheet).toHaveAttribute("data-per-block-auto-dir", "true");
+  const vars = await sheet.evaluate((el) => ({
+    rtlStack: el.getAttribute("style") || "",
+  }));
+  expect(vars.rtlStack).toContain("B Lotus");
+  expect(vars.rtlStack).toContain("Calibri");
+
+  const editor = page.locator(".script-prosemirror");
+  await editor.click();
+
+  // Scene heading + English character/dialogue -> auto LTR
+  await page.keyboard.type("صحنه‌ی یک");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+3");
+  await page.keyboard.type("Lars");
+  await expect(page.locator(".script-block--character").last()).toHaveAttribute(
+    "data-block-dir",
+    "ltr"
+  );
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("(English) What has she done?");
+  await expect(page.locator(".script-block--dialogue").last()).toHaveAttribute(
+    "data-block-dir",
+    "ltr"
+  );
+  // Auto inline parenthetical applied to "(English)"
+  const inlineParen = page.locator(".script-block--dialogue .inline-parenthetical").last();
+  await expect(inlineParen).toHaveText("(English)");
+
+  // Now type Persian inline parenthetical in a Persian dialogue and revert with single Ctrl+Z
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("گیتا");
+  await expect(page.locator(".script-block--character").last()).toHaveAttribute(
+    "data-block-dir",
+    "rtl"
+  );
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("(به فارسی.) سلام.");
+  const faParen = page.locator(".script-block--dialogue").last().locator(".inline-parenthetical");
+  await expect(faParen).toHaveText("(به فارسی.)");
+
+  // Wait: verify auto-parenthetical standalone revert when ')' is the latest action
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+5");
+  await page.keyboard.type("(مکث.)");
+  await expect(
+    page.locator(".script-block--dialogue").last().locator(".inline-parenthetical")
+  ).toHaveText("(مکث.)");
+  await page.keyboard.press("Control+z");
+  await expect(
+    page.locator(".script-block--dialogue").last().locator(".inline-parenthetical")
+  ).toHaveCount(0);
+  await expect(page.locator(".script-block--dialogue").last()).toContainText("(مکث.)");
+});
+
+test("Settings modal: edit Stage Direction (B Nazanin, Italic, 9pt, 2cm) & save custom template + axe", async ({
+  page,
+}) => {
+  await page.keyboard.press("Control+,");
+  const dialog = page.locator("dialog.studio-dialog--settings");
+  await expect(dialog).toBeVisible();
+
+  const settingsAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(settingsAxe.violations, JSON.stringify(settingsAxe.violations, null, 2)).toEqual([]);
+
+  // Select Stage Direction element
+  await dialog.locator("#style-element-select").selectOption("stage_direction");
+  await dialog.locator("#style-font-fa").selectOption("B Nazanin");
+  await dialog.locator("#style-font-size").fill("9");
+  await dialog.locator("#style-indent-start").fill("2");
+  const italicBtn = dialog.locator(".style-toggle-row").getByRole("button", { name: "کج" });
+  if ((await italicBtn.getAttribute("aria-pressed")) !== "true") {
+    await italicBtn.click();
+  }
+
+  // Save as new custom template
+  await dialog.locator(".save-new-template-form input").fill("قالب اختصاصی من");
+  await dialog.locator(".save-new-template-form button[type='submit']").click();
+  await expect(dialog.getByRole("button", { name: "ذخیره تغییرات قالب" })).toBeVisible();
+
+  await dialog.getByRole("button", { name: "اعمال روی سند" }).click();
+  await expect(dialog).not.toBeVisible();
+
+  // Verify live CSS vars applied on script sheet & template appears in toolbar select
+  const styleAttr = await page.locator(".script-sheet").getAttribute("style");
+  expect(styleAttr).toContain("B Nazanin");
+  expect(styleAttr).toContain("--el-stage-size: 9pt");
+  expect(styleAttr).toContain("--el-stage-style: italic");
+  expect(styleAttr).toContain("--el-stage-indent-start: 20mm");
+  await expect(page.getByLabel("قالب‌ها", { exact: true })).toContainText("قالب اختصاصی من");
 });

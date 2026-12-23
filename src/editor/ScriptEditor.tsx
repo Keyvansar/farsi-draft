@@ -1,32 +1,61 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, forwardRef } from "react";
-import { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  forwardRef,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
+import { Editor, Extension } from "@tiptap/core";
+import { selectAll as pmSelectAll } from "@tiptap/pm/commands";
+import { redo as pmRedo, undo as pmUndo } from "@tiptap/pm/history";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import type { EditorState } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { ipc } from "../ipc/client";
+import { generateId, resolveTextDirection } from "../ipc/persianLocal";
 import type {
+  BlockDirection,
   ElementKind,
+  ElementStyleSpec,
+  InlineMark,
   LayoutPreset,
   PaginationMap,
   ScriptBlock,
   ScriptMode,
   SmartTypeCategory,
+  TemplateDefinition,
 } from "../ipc/types";
 import type { Locale } from "../i18n/messages";
 import { formatNumber, MESSAGES } from "../i18n/messages";
 import {
   blocksToPmDoc,
+  BoldMark,
   DocNode,
   DualDialogueColumnNode,
   DualDialogueNode,
+  HighlightMark,
   HistoryExtension,
+  InlineParentheticalMark,
+  ItalicMark,
   pmDocToBlocks,
   ScriptBlockNode,
   TextNode,
+  UnderlineMark,
   UniqueBlockIdExtension,
 } from "./schema";
 import {
+  getActiveBlockDir,
+  getActiveMarks,
   getActiveScriptBlock,
   KeymapStateMachineExtension,
+  setBlockDirection,
   setBlockKind,
+  toggleDualDialogue,
+  toggleInlineMark,
 } from "./KeymapStateMachineExtension";
 import { PersianInputExtension, zwnjVisualPluginKey } from "./PersianInputExtension";
 import { PaginatedCanvasExtension, paginationPluginKey } from "./PaginatedCanvasLayout";
@@ -37,6 +66,23 @@ export interface ScriptEditorHandle {
   setActiveElementKind: (kind: ElementKind) => void;
   replaceBlocks: (blocks: ScriptBlock[]) => void;
   focus: () => void;
+  toggleMark: (mark: InlineMark) => void;
+  setBlockDir: (dir: BlockDirection) => void;
+  toggleDualDialogue: () => void;
+  insertBlockAfter: (kind: ElementKind, text?: string) => void;
+  undo: () => void;
+  redo: () => void;
+  selectAll: () => void;
+  findAll: (query: string) => number;
+  findStep: (query: string, delta: 1 | -1) => { current: number; total: number };
+  replaceCurrent: (query: string, replacement: string) => { current: number; total: number };
+  replaceAll: (query: string, replacement: string) => number;
+  getTextStats: () => { characters: number; words: number };
+}
+
+export interface SelectionMeta {
+  activeMarks: InlineMark[];
+  activeBlockDir: BlockDirection | null;
 }
 
 export interface ScriptEditorProps {
@@ -50,8 +96,14 @@ export interface ScriptEditorProps {
   showZwnjDots: boolean;
   locale: Locale;
   dir: "rtl" | "ltr";
+  scriptDir?: "rtl" | "ltr";
+  template?: TemplateDefinition;
+  autoZwnjEnabled?: boolean;
+  normalizeEnabled?: boolean;
+  zoomPercent?: number;
   onBlocksChange: (blocks: ScriptBlock[]) => void;
   onActiveKindChange: (kind: ElementKind) => void;
+  onSelectionMetaChange?: (meta: SelectionMeta) => void;
 }
 
 interface SmartQueryContext {
@@ -62,9 +114,358 @@ interface SmartQueryContext {
   sceneIdx: number;
 }
 
-function detectSmartTypeContext(
-  editor: Editor
-): SmartQueryContext | null {
+export interface BlockDirMeta {
+  scriptDir: "rtl" | "ltr";
+  perBlockAutoDir: boolean;
+}
+
+export const blockDirPluginKey = new PluginKey<{
+  meta: BlockDirMeta;
+  decorations: DecorationSet;
+}>("blockDirectionDecorations");
+
+interface FindRange {
+  from: number;
+  to: number;
+}
+
+interface FindHighlightMeta {
+  matches: FindRange[];
+  activeIndex: number;
+}
+
+export const findHighlightPluginKey = new PluginKey<
+  FindHighlightMeta & { decorations: DecorationSet }
+>("findHighlightDecorations");
+
+function buildBlockDirDecorations(doc: EditorState["doc"], meta: BlockDirMeta): DecorationSet {
+  const decorations: Decoration[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === "scriptBlock") {
+      const rawDir = node.attrs.dir;
+      let eff: "rtl" | "ltr";
+      if (rawDir === "rtl" || rawDir === "ltr") {
+        eff = rawDir;
+      } else if (rawDir === "auto" || (rawDir == null && meta.perBlockAutoDir)) {
+        eff = resolveTextDirection(node.textContent, meta.scriptDir);
+      } else {
+        eff = meta.scriptDir;
+      }
+      decorations.push(
+        Decoration.node(pos, pos + node.nodeSize, {
+          dir: eff,
+          "data-block-dir": eff,
+        })
+      );
+      return false;
+    }
+    return true;
+  });
+  return DecorationSet.create(doc, decorations);
+}
+
+const BlockDirExtension = Extension.create<{ initialMeta: BlockDirMeta }>({
+  name: "blockDirectionDecorations",
+  addOptions() {
+    return {
+      initialMeta: { scriptDir: "rtl", perBlockAutoDir: true },
+    };
+  },
+  addProseMirrorPlugins() {
+    const initialMeta = this.options.initialMeta;
+    return [
+      new Plugin({
+        key: blockDirPluginKey,
+        state: {
+          init(_config, state) {
+            return {
+              meta: initialMeta,
+              decorations: buildBlockDirDecorations(state.doc, initialMeta),
+            };
+          },
+          apply(tr, prev, _oldState, newState) {
+            const incoming = tr.getMeta(blockDirPluginKey) as BlockDirMeta | undefined;
+            const nextMeta = incoming ?? prev.meta;
+            if (incoming || tr.docChanged) {
+              return {
+                meta: nextMeta,
+                decorations: buildBlockDirDecorations(newState.doc, nextMeta),
+              };
+            }
+            return prev;
+          },
+        },
+        props: {
+          decorations(state) {
+            return blockDirPluginKey.getState(state)?.decorations ?? DecorationSet.empty;
+          },
+        },
+      }),
+    ];
+  },
+});
+
+function buildFindDecorations(
+  doc: EditorState["doc"],
+  matches: FindRange[],
+  activeIndex: number
+): DecorationSet {
+  if (matches.length === 0) return DecorationSet.empty;
+  const decos = matches.map((m, idx) =>
+    Decoration.inline(m.from, m.to, {
+      class: idx === activeIndex ? "find-match find-match--active" : "find-match",
+    })
+  );
+  return DecorationSet.create(doc, decos);
+}
+
+const FindHighlightExtension = Extension.create({
+  name: "findHighlightDecorations",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<FindHighlightMeta & { decorations: DecorationSet }>({
+        key: findHighlightPluginKey,
+        state: {
+          init(): FindHighlightMeta & { decorations: DecorationSet } {
+            return {
+              matches: [],
+              activeIndex: -1,
+              decorations: DecorationSet.empty,
+            };
+          },
+          apply(tr, prev, _oldState, newState) {
+            const incoming = tr.getMeta(findHighlightPluginKey) as FindHighlightMeta | undefined;
+            if (incoming) {
+              return {
+                matches: incoming.matches,
+                activeIndex: incoming.activeIndex,
+                decorations: buildFindDecorations(
+                  newState.doc,
+                  incoming.matches,
+                  incoming.activeIndex
+                ),
+              };
+            }
+            if (tr.docChanged && prev.matches.length > 0) {
+              return {
+                ...prev,
+                decorations: prev.decorations.map(tr.mapping, newState.doc),
+              };
+            }
+            return prev;
+          },
+        },
+        props: {
+          decorations(state) {
+            return findHighlightPluginKey.getState(state)?.decorations ?? DecorationSet.empty;
+          },
+        },
+      }),
+    ];
+  },
+});
+
+/**
+ * 1:1 UTF-16 length-preserving normalizer for Persian search (U+064A/U+0649 -> U+06CC, U+0643 -> U+06A9, ASCII lowercase).
+ */
+function normalizeForSearch(input: string): string {
+  let out = "";
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === "\u064A" || ch === "\u0649") {
+      out += "ی";
+    } else if (ch === "\u0643") {
+      out += "ک";
+    } else {
+      const lower = ch.toLowerCase();
+      out += lower.length === 1 ? lower : ch;
+    }
+  }
+  return out;
+}
+
+function findMatchesInDoc(doc: EditorState["doc"], query: string): FindRange[] {
+  if (!query) return [];
+  const normQuery = normalizeForSearch(query);
+  if (!normQuery) return [];
+  const matches: FindRange[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === "scriptBlock") {
+      const normText = normalizeForSearch(node.textContent);
+      let idx = normText.indexOf(normQuery);
+      while (idx !== -1) {
+        matches.push({
+          from: pos + 1 + idx,
+          to: pos + 1 + idx + normQuery.length,
+        });
+        idx = normText.indexOf(normQuery, idx + Math.max(1, normQuery.length));
+      }
+      return false;
+    }
+    return true;
+  });
+  return matches;
+}
+
+function quoteFontName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  return /^['"].*['"]$/.test(trimmed) ? trimmed : `'${trimmed.replace(/'/g, "\\'")}'`;
+}
+
+function buildRtlFontStack(faFont: string, latinFont: string): string {
+  const fa = quoteFontName(faFont) || "'Vazirmatn'";
+  const latin = quoteFontName(latinFont) || "'IBM Plex Sans'";
+  if (latinFont.trim() === "IBM Plex Sans") {
+    return `'IBM Plex Sans', ${fa}, 'Parastoo', 'Vazirmatn', sans-serif`;
+  }
+  return `${fa}, ${latin}, 'Parastoo', 'Vazirmatn', sans-serif`;
+}
+
+function buildLtrFontStack(faFont: string, latinFont: string): string {
+  const fa = quoteFontName(faFont) || "'Vazirmatn'";
+  const latin = quoteFontName(latinFont) || "'IBM Plex Sans'";
+  return `${latin}, ${fa}, 'IBM Plex Sans', 'Vazirmatn', sans-serif`;
+}
+
+export function buildTemplateCssVars(
+  template: TemplateDefinition,
+  preset: LayoutPreset
+): Record<string, string> {
+  const vars: Record<string, string> = {
+    "--preset-page-width": `${template.page_width_mm || preset.page_width_mm}mm`,
+    "--preset-page-min-height": `${template.page_height_mm || preset.page_height_mm}mm`,
+    "--preset-margin-top": `${template.margin_top_mm ?? preset.margin_top_mm}mm`,
+    "--preset-margin-bottom": `${template.margin_bottom_mm ?? preset.margin_bottom_mm}mm`,
+    "--preset-margin-start": `${template.margin_inline_start_mm ?? preset.margin_inline_start_mm}mm`,
+    "--preset-margin-end": `${template.margin_inline_end_mm ?? preset.margin_inline_end_mm}mm`,
+    "--preset-char-start": `${preset.character.inset_start_mm}mm`,
+    "--preset-char-end": `${preset.character.inset_end_mm}mm`,
+    "--preset-char-width": `${preset.character.width_mm}mm`,
+    "--preset-paren-start": `${preset.parenthetical.inset_start_mm}mm`,
+    "--preset-paren-end": `${preset.parenthetical.inset_end_mm}mm`,
+    "--preset-paren-width": `${preset.parenthetical.width_mm}mm`,
+    "--preset-dial-start": `${preset.dialogue.inset_start_mm}mm`,
+    "--preset-dial-end": `${preset.dialogue.inset_end_mm}mm`,
+    "--preset-dial-width": `${preset.dialogue.width_mm}mm`,
+    "--preset-stage-start": `${preset.stage_direction.inset_start_mm}mm`,
+    "--preset-stage-end": `${preset.stage_direction.inset_end_mm}mm`,
+    "--preset-speaker-col": `${template.speaker_column_mm ?? preset.speaker_column_mm ?? 34}mm`,
+    "--preset-speaker-gutter": `${template.speaker_gutter_mm ?? preset.speaker_gutter_mm ?? 4}mm`,
+    "--script-font-stack": buildRtlFontStack(
+      template.default_font_family,
+      template.default_latin_font_family
+    ),
+    "--script-font-stack-ltr": buildLtrFontStack(
+      template.default_font_family,
+      template.default_latin_font_family
+    ),
+    "--tpl-speaker-col": `${template.speaker_column_mm}mm`,
+    "--tpl-speaker-gutter": `${template.speaker_gutter_mm}mm`,
+    "--tpl-speaker-suffix": `"${template.speaker_suffix.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`,
+  };
+
+  const elementSpecs: readonly [string, ElementStyleSpec][] = [
+    ["act", template.act_heading],
+    ["scene", template.scene_heading],
+    ["action", template.action],
+    ["char", template.character],
+    ["paren", template.parenthetical],
+    ["inline-paren", template.inline_parenthetical],
+    ["dial", template.dialogue],
+    ["stage", template.stage_direction],
+    ["trans", template.transition],
+    ["shot", template.shot],
+  ];
+
+  for (const [key, s] of elementSpecs) {
+    const elFa = s.font_family?.trim() || template.default_font_family;
+    const elLatin = s.latin_font_family?.trim() || template.default_latin_font_family;
+    vars[`--el-${key}-font`] = buildRtlFontStack(elFa, elLatin);
+    vars[`--el-${key}-size`] = `${s.font_size_pt}pt`;
+    vars[`--el-${key}-weight`] = s.bold ? "700" : "400";
+    vars[`--el-${key}-style`] = s.italic ? "italic" : "normal";
+    vars[`--el-${key}-decoration`] = s.underline ? "underline" : "none";
+    vars[`--el-${key}-align`] = s.align;
+    vars[`--el-${key}-indent-start`] = `${s.indent_start_mm}mm`;
+    vars[`--el-${key}-indent-end`] = `${s.indent_end_mm}mm`;
+    vars[`--el-${key}-before`] = `${s.space_before_pt}pt`;
+    vars[`--el-${key}-after`] = `${s.space_after_pt}pt`;
+    vars[`--el-${key}-lh`] = String(s.line_height_ratio);
+  }
+
+  return vars;
+}
+
+const CONTEXT_MENU_LABELS = {
+  fa: {
+    menuLabel: "منوی ویرایشگر",
+    scene_heading: "عنوان صحنه",
+    action: "توضیح صحنه",
+    character: "شخصیت",
+    parenthetical: "حالت بیان",
+    dialogue: "دیالوگ",
+    stage_direction: "توضیح صحنه (تئاتر)",
+    transition: "انتقال",
+    shot: "نما",
+    bold: "ضخیم",
+    italic: "کج",
+    underline: "زیرخط",
+    highlight: "برجسته‌سازی",
+    inline_parenthetical: "توضیح درون‌خطی",
+    dual_dialogue: "دیالوگ دوتایی",
+    dirAuto: "جهت خودکار",
+    dirRtl: "راست‌به‌چپ",
+    dirLtr: "چپ‌به‌راست",
+    cut: "برش",
+    copy: "رونوشت",
+    paste: "چسباندن",
+  },
+  en: {
+    menuLabel: "Editor context menu",
+    scene_heading: "Scene Heading",
+    action: "Action",
+    character: "Character",
+    parenthetical: "Parenthetical",
+    dialogue: "Dialogue",
+    stage_direction: "Stage Direction",
+    transition: "Transition",
+    shot: "Shot",
+    bold: "Bold",
+    italic: "Italic",
+    underline: "Underline",
+    highlight: "Highlight",
+    inline_parenthetical: "Inline Parenthetical",
+    dual_dialogue: "Dual Dialogue",
+    dirAuto: "Auto Direction",
+    dirRtl: "RTL",
+    dirLtr: "LTR",
+    cut: "Cut",
+    copy: "Copy",
+    paste: "Paste",
+  },
+} as const;
+
+const CONTEXT_ELEMENT_KINDS: readonly (keyof (typeof CONTEXT_MENU_LABELS)["fa"] & ElementKind)[] = [
+  "scene_heading",
+  "action",
+  "character",
+  "parenthetical",
+  "dialogue",
+  "stage_direction",
+  "transition",
+  "shot",
+];
+
+const CONTEXT_MARK_ITEMS: readonly { mark: InlineMark; key: keyof (typeof CONTEXT_MENU_LABELS)["fa"] }[] = [
+  { mark: "bold", key: "bold" },
+  { mark: "italic", key: "italic" },
+  { mark: "underline", key: "underline" },
+  { mark: "highlight", key: "highlight" },
+  { mark: "inline_parenthetical", key: "inline_parenthetical" },
+];
+
+function detectSmartTypeContext(editor: Editor): SmartQueryContext | null {
   const { state } = editor;
   if (!state.selection.empty) return null;
   const active = getActiveScriptBlock(state);
@@ -152,18 +553,35 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       showZwnjDots,
       locale,
       dir,
+      scriptDir,
+      template,
+      autoZwnjEnabled = true,
+      normalizeEnabled = true,
+      zoomPercent = 100,
       onBlocksChange,
       onActiveKindChange,
+      onSelectionMetaChange,
     },
     ref
   ) {
+    const effectiveScriptDir: "rtl" | "ltr" = scriptDir ?? dir;
+    const perBlockAutoDir = template?.per_block_auto_dir ?? true;
+    const autoInlineParenthetical = template?.auto_inline_parenthetical ?? true;
+
     const mountRef = useRef<HTMLDivElement | null>(null);
     const editorRef = useRef<Editor | null>(null);
     const modeRef = useRef<ScriptMode>(mode);
+    const autoZwnjRef = useRef(autoZwnjEnabled);
+    const normalizeRef = useRef(normalizeEnabled);
+    const autoInlineParenRef = useRef(autoInlineParenthetical);
     const onBlocksChangeRef = useRef(onBlocksChange);
     const onActiveKindChangeRef = useRef(onActiveKindChange);
+    const onSelectionMetaChangeRef = useRef(onSelectionMetaChange);
+    const lastMetaKeyRef = useRef<string>("");
     const suppressUpdateRef = useRef(false);
     const lastLoadedVersionRef = useRef(docVersion);
+    const lastFindQueryRef = useRef<string>("");
+    const findIndexRef = useRef<number>(0);
 
     const [popoverOpen, setPopoverOpen] = useState(false);
     const [popoverItems, setPopoverItems] = useState<string[]>([]);
@@ -173,23 +591,61 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       initialBlocks.length <= 1 && (initialBlocks[0]?.text ?? "").trim().length === 0
     );
 
+    const [contextMenu, setContextMenu] = useState<{
+      open: boolean;
+      top: number;
+      inlineStart: number;
+      activeKind: ElementKind;
+      activeMarks: InlineMark[];
+      activeBlockDir: BlockDirection | null;
+      hasSelection: boolean;
+    }>({
+      open: false,
+      top: 0,
+      inlineStart: 0,
+      activeKind: "action",
+      activeMarks: [],
+      activeBlockDir: null,
+      hasSelection: false,
+    });
+
     const popoverOpenRef = useRef(false);
     const popoverItemsRef = useRef<string[]>([]);
     const popoverIndexRef = useRef(0);
     const smartCtxRef = useRef<SmartQueryContext | null>(null);
 
     modeRef.current = mode;
+    autoZwnjRef.current = autoZwnjEnabled;
+    normalizeRef.current = normalizeEnabled;
+    autoInlineParenRef.current = autoInlineParenthetical;
     onBlocksChangeRef.current = onBlocksChange;
     onActiveKindChangeRef.current = onActiveKindChange;
+    onSelectionMetaChangeRef.current = onSelectionMetaChange;
     popoverOpenRef.current = popoverOpen;
     popoverItemsRef.current = popoverItems;
     popoverIndexRef.current = popoverIndex;
+
+    const emitSelectionMeta = useCallback((ed: Editor) => {
+      const cb = onSelectionMetaChangeRef.current;
+      if (!cb) return;
+      const activeMarks = getActiveMarks(ed);
+      const activeBlockDir = getActiveBlockDir(ed);
+      const nextKey = `${activeMarks.join(",")}|${activeBlockDir ?? "null"}`;
+      if (nextKey !== lastMetaKeyRef.current) {
+        lastMetaKeyRef.current = nextKey;
+        cb({ activeMarks, activeBlockDir });
+      }
+    }, []);
 
     const closePopover = useCallback(() => {
       setPopoverOpen(false);
       setPopoverItems([]);
       setPopoverIndex(0);
       smartCtxRef.current = null;
+    }, []);
+
+    const closeContextMenu = useCallback(() => {
+      setContextMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
     }, []);
 
     const acceptSuggestion = useCallback(
@@ -218,7 +674,6 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           return;
         }
         smartCtxRef.current = ctx;
-        // Only auto-open for non-empty prefix OR empty character/scene_intro cue
         const shouldOpen =
           ctx.prefix.length > 0 ||
           ctx.category === "character" ||
@@ -275,6 +730,11 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
         extensions: [
           DocNode,
           TextNode,
+          BoldMark,
+          ItalicMark,
+          UnderlineMark,
+          HighlightMark,
+          InlineParentheticalMark,
           ScriptBlockNode,
           DualDialogueColumnNode,
           DualDialogueNode,
@@ -286,7 +746,17 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           }),
           PersianInputExtension.configure({
             initialShowZwnjDots: showZwnjDots,
+            getAutoZwnjEnabled: () => autoZwnjRef.current,
+            getNormalizeEnabled: () => normalizeRef.current,
+            getAutoInlineParenthetical: () => autoInlineParenRef.current,
           }),
+          BlockDirExtension.configure({
+            initialMeta: {
+              scriptDir: effectiveScriptDir,
+              perBlockAutoDir,
+            },
+          }),
+          FindHighlightExtension,
           PaginatedCanvasExtension.configure({
             initialMeta: { pagination, paginatedMode, locale },
           }),
@@ -333,11 +803,16 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
         onSelectionUpdate({ editor: ed }) {
           const active = getActiveScriptBlock(ed.state);
           if (active) onActiveKindChangeRef.current(active.kind);
+          emitSelectionMeta(ed);
+        },
+        onTransaction({ editor: ed }) {
+          emitSelectionMeta(ed);
         },
         onUpdate({ editor: ed }) {
           if (suppressUpdateRef.current) return;
           const active = getActiveScriptBlock(ed.state);
           if (active) onActiveKindChangeRef.current(active.kind);
+          emitSelectionMeta(ed);
           const blocks = pmDocToBlocks(ed.state.doc);
           setIsEmptyCanvas(
             blocks.length <= 1 && (blocks[0]?.text ?? "").trim().length === 0
@@ -350,6 +825,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       editorRef.current = editor;
       const active = getActiveScriptBlock(editor.state);
       if (active) onActiveKindChangeRef.current(active.kind);
+      emitSelectionMeta(editor);
 
       return () => {
         editor.destroy();
@@ -371,7 +847,9 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
         initialBlocks.length <= 1 && (initialBlocks[0]?.text ?? "").trim().length === 0
       );
       closePopover();
-    }, [docVersion, initialBlocks, closePopover]);
+      closeContextMenu();
+      emitSelectionMeta(editor);
+    }, [docVersion, initialBlocks, closePopover, closeContextMenu, emitSelectionMeta]);
 
     // Update ZWNJ dot overlay visibility
     useEffect(() => {
@@ -384,6 +862,20 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       );
     }, [showZwnjDots]);
 
+    // Update Per-Block Direction decorations when scriptDir or template auto-dir changes
+    useEffect(() => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.view.dispatch(
+        editor.state.tr
+          .setMeta(blockDirPluginKey, {
+            scriptDir: effectiveScriptDir,
+            perBlockAutoDir,
+          } satisfies BlockDirMeta)
+          .setMeta("addToHistory", false)
+      );
+    }, [effectiveScriptDir, perBlockAutoDir]);
+
     // Update Pagination & Continue Markers overlay
     useEffect(() => {
       const editor = editorRef.current;
@@ -394,6 +886,30 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           .setMeta("addToHistory", false)
       );
     }, [pagination, paginatedMode, locale]);
+
+    // Close context menu on click-outside or Escape
+    useEffect(() => {
+      if (!contextMenu.open) return;
+      const onPointerDown = (e: PointerEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (!target?.closest("[data-editor-context-menu='true']")) {
+          closeContextMenu();
+        }
+      };
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeContextMenu();
+          editorRef.current?.commands.focus();
+        }
+      };
+      window.addEventListener("pointerdown", onPointerDown);
+      window.addEventListener("keydown", onKeyDown);
+      return () => {
+        window.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("keydown", onKeyDown);
+      };
+    }, [contextMenu.open, closeContextMenu]);
 
     useImperativeHandle(
       ref,
@@ -437,50 +953,360 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           suppressUpdateRef.current = true;
           editor.commands.setContent(blocksToPmDoc(blocks), false);
           suppressUpdateRef.current = false;
+          emitSelectionMeta(editor);
         },
         focus() {
           editorRef.current?.commands.focus();
         },
+        toggleMark(mark: InlineMark) {
+          const editor = editorRef.current;
+          if (!editor) return;
+          toggleInlineMark(editor, mark);
+          editor.commands.focus();
+        },
+        setBlockDir(blockDir: BlockDirection) {
+          const editor = editorRef.current;
+          if (!editor) return;
+          setBlockDirection(editor, blockDir);
+          editor.commands.focus();
+        },
+        toggleDualDialogue() {
+          const editor = editorRef.current;
+          if (!editor) return;
+          toggleDualDialogue(editor);
+          editor.commands.focus();
+        },
+        insertBlockAfter(kind: ElementKind, text = "") {
+          const editor = editorRef.current;
+          if (!editor) return;
+          const { state } = editor;
+          const blockType = state.schema.nodes.scriptBlock;
+          if (!blockType) return;
+          const active = getActiveScriptBlock(state);
+          const insertPos = active ? active.end : state.doc.content.size;
+          const content = text ? state.schema.text(text) : undefined;
+          const newBlock = blockType.create(
+            {
+              id: generateId("blk"),
+              kind: kind === "dual_dialogue" ? "dialogue" : kind,
+              sceneNumber: null,
+              synopsis: null,
+              colorTag: null,
+              dir: null,
+            },
+            content
+          );
+          const tr = state.tr.insert(insertPos, newBlock);
+          const cursorPos = Math.min(insertPos + 1 + text.length, tr.doc.content.size);
+          tr.setSelection(TextSelection.create(tr.doc, cursorPos));
+          editor.view.dispatch(tr.scrollIntoView());
+          editor.commands.focus();
+        },
+        undo() {
+          const editor = editorRef.current;
+          if (!editor) return;
+          pmUndo(editor.state, editor.view.dispatch);
+          editor.commands.focus();
+        },
+        redo() {
+          const editor = editorRef.current;
+          if (!editor) return;
+          pmRedo(editor.state, editor.view.dispatch);
+          editor.commands.focus();
+        },
+        selectAll() {
+          const editor = editorRef.current;
+          if (!editor) return;
+          pmSelectAll(editor.state, editor.view.dispatch);
+          editor.commands.focus();
+        },
+        findAll(query: string) {
+          const editor = editorRef.current;
+          if (!editor) return 0;
+          lastFindQueryRef.current = query;
+          const matches = findMatchesInDoc(editor.state.doc, query);
+          if (matches.length === 0) {
+            findIndexRef.current = 0;
+            editor.view.dispatch(
+              editor.state.tr
+                .setMeta(findHighlightPluginKey, { matches: [], activeIndex: -1 })
+                .setMeta("addToHistory", false)
+            );
+            return 0;
+          }
+          findIndexRef.current = 0;
+          const first = matches[0];
+          const tr = editor.state.tr
+            .setMeta(findHighlightPluginKey, { matches, activeIndex: 0 })
+            .setSelection(TextSelection.create(editor.state.doc, first.from, first.to))
+            .setMeta("addToHistory", false)
+            .scrollIntoView();
+          editor.view.dispatch(tr);
+          return matches.length;
+        },
+        findStep(query: string, delta: 1 | -1) {
+          const editor = editorRef.current;
+          if (!editor) return { current: 0, total: 0 };
+          const matches = findMatchesInDoc(editor.state.doc, query);
+          if (matches.length === 0) {
+            lastFindQueryRef.current = query;
+            findIndexRef.current = 0;
+            editor.view.dispatch(
+              editor.state.tr
+                .setMeta(findHighlightPluginKey, { matches: [], activeIndex: -1 })
+                .setMeta("addToHistory", false)
+            );
+            return { current: 0, total: 0 };
+          }
+          let nextIdx: number;
+          if (query !== lastFindQueryRef.current) {
+            lastFindQueryRef.current = query;
+            nextIdx = delta > 0 ? 0 : matches.length - 1;
+          } else {
+            nextIdx = (findIndexRef.current + delta + matches.length) % matches.length;
+          }
+          findIndexRef.current = nextIdx;
+          const target = matches[nextIdx];
+          const tr = editor.state.tr
+            .setMeta(findHighlightPluginKey, { matches, activeIndex: nextIdx })
+            .setSelection(TextSelection.create(editor.state.doc, target.from, target.to))
+            .setMeta("addToHistory", false)
+            .scrollIntoView();
+          editor.view.dispatch(tr);
+          return { current: nextIdx + 1, total: matches.length };
+        },
+        replaceCurrent(query: string, replacement: string) {
+          const editor = editorRef.current;
+          if (!editor) return { current: 0, total: 0 };
+          const matches = findMatchesInDoc(editor.state.doc, query);
+          if (matches.length === 0) {
+            editor.view.dispatch(
+              editor.state.tr
+                .setMeta(findHighlightPluginKey, { matches: [], activeIndex: -1 })
+                .setMeta("addToHistory", false)
+            );
+            return { current: 0, total: 0 };
+          }
+          const { from, to } = editor.state.selection;
+          let targetIdx = matches.findIndex((m) => m.from === from && m.to === to);
+          if (targetIdx === -1) {
+            targetIdx = Math.min(Math.max(0, findIndexRef.current), matches.length - 1);
+          }
+          const target = matches[targetIdx];
+          editor.view.dispatch(
+            editor.state.tr.insertText(replacement, target.from, target.to).scrollIntoView()
+          );
+
+          const nextMatches = findMatchesInDoc(editor.state.doc, query);
+          if (nextMatches.length === 0) {
+            findIndexRef.current = 0;
+            editor.view.dispatch(
+              editor.state.tr
+                .setMeta(findHighlightPluginKey, { matches: [], activeIndex: -1 })
+                .setMeta("addToHistory", false)
+            );
+            return { current: 0, total: 0 };
+          }
+          const nextIdx = targetIdx % nextMatches.length;
+          findIndexRef.current = nextIdx;
+          const nextRange = nextMatches[nextIdx];
+          editor.view.dispatch(
+            editor.state.tr
+              .setMeta(findHighlightPluginKey, { matches: nextMatches, activeIndex: nextIdx })
+              .setSelection(
+                TextSelection.create(editor.state.doc, nextRange.from, nextRange.to)
+              )
+              .setMeta("addToHistory", false)
+              .scrollIntoView()
+          );
+          return { current: nextIdx + 1, total: nextMatches.length };
+        },
+        replaceAll(query: string, replacement: string) {
+          const editor = editorRef.current;
+          if (!editor) return 0;
+          const matches = findMatchesInDoc(editor.state.doc, query);
+          if (matches.length === 0) return 0;
+          const tr = editor.state.tr;
+          for (let i = matches.length - 1; i >= 0; i -= 1) {
+            const m = matches[i];
+            tr.insertText(replacement, m.from, m.to);
+          }
+          tr.setMeta(findHighlightPluginKey, { matches: [], activeIndex: -1 });
+          editor.view.dispatch(tr.scrollIntoView());
+          findIndexRef.current = 0;
+          return matches.length;
+        },
+        getTextStats() {
+          const editor = editorRef.current;
+          if (!editor) return { characters: 0, words: 0 };
+          let characters = 0;
+          let words = 0;
+          editor.state.doc.descendants((node) => {
+            if (node.type.name === "scriptBlock") {
+              const text = node.textContent;
+              characters += text.length;
+              const trimmed = text.trim();
+              if (trimmed.length > 0) {
+                words += trimmed.split(/\s+/).length;
+              }
+              return false;
+            }
+            return true;
+          });
+          return { characters, words };
+        },
       }),
-      []
+      [emitSelectionMeta]
+    );
+
+    const handleEditorContextMenu = useCallback(
+      (e: ReactMouseEvent<HTMLDivElement>) => {
+        const editor = editorRef.current;
+        if (!editor) return;
+        const target = e.target as HTMLElement | null;
+        if (!target?.closest(".script-prosemirror")) return;
+        e.preventDefault();
+
+        const active = getActiveScriptBlock(editor.state);
+        const menuWidth = 236;
+        const menuHeight = 460;
+        const top = Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight - 8));
+        const rawInlineStart = dir === "rtl" ? window.innerWidth - e.clientX : e.clientX;
+        const inlineStart = Math.max(
+          8,
+          Math.min(rawInlineStart, window.innerWidth - menuWidth - 8)
+        );
+
+        setContextMenu({
+          open: true,
+          top,
+          inlineStart,
+          activeKind: active?.kind ?? "action",
+          activeMarks: getActiveMarks(editor),
+          activeBlockDir: getActiveBlockDir(editor),
+          hasSelection: !editor.state.selection.empty,
+        });
+      },
+      [dir]
+    );
+
+    const runContextAction = useCallback(
+      (fn: (ed: Editor) => void) => {
+        const editor = editorRef.current;
+        closeContextMenu();
+        if (!editor) return;
+        fn(editor);
+        editor.commands.focus();
+      },
+      [closeContextMenu]
+    );
+
+    const handleClipboardAction = useCallback(
+      (action: "cut" | "copy" | "paste") => {
+        const editor = editorRef.current;
+        closeContextMenu();
+        if (!editor) return;
+        editor.commands.focus();
+        const { state } = editor;
+        const { from, to, empty } = state.selection;
+        const selectedText = empty ? "" : state.doc.textBetween(from, to, "\n", "");
+
+        if (action === "copy") {
+          if (!selectedText) return;
+          const ok = document.execCommand("copy");
+          if (!ok) {
+            void navigator.clipboard?.writeText?.(selectedText).catch(() => {});
+          }
+          return;
+        }
+
+        if (action === "cut") {
+          if (!selectedText) return;
+          const ok = document.execCommand("cut");
+          if (!ok) {
+            void navigator.clipboard?.writeText?.(selectedText).catch(() => {});
+            editor.view.dispatch(state.tr.deleteSelection().scrollIntoView());
+          }
+          return;
+        }
+
+        if (navigator.clipboard?.readText) {
+          void navigator.clipboard
+            .readText()
+            .then((txt) => {
+              if (!txt) return;
+              const current = editor.state;
+              editor.view.dispatch(
+                current.tr
+                  .insertText(txt, current.selection.from, current.selection.to)
+                  .scrollIntoView()
+              );
+            })
+            .catch(() => {
+              document.execCommand("paste");
+            });
+        } else {
+          document.execCommand("paste");
+        }
+      },
+      [closeContextMenu]
     );
 
     const t = MESSAGES[locale];
-    const presetStyle = {
-      "--preset-page-width": `${preset.page_width_mm}mm`,
-      "--preset-page-min-height": `${preset.page_height_mm}mm`,
-      "--preset-margin-top": `${preset.margin_top_mm}mm`,
-      "--preset-margin-bottom": `${preset.margin_bottom_mm}mm`,
-      "--preset-margin-start": `${preset.margin_inline_start_mm}mm`,
-      "--preset-margin-end": `${preset.margin_inline_end_mm}mm`,
-      "--preset-char-start": `${preset.character.inset_start_mm}mm`,
-      "--preset-char-end": `${preset.character.inset_end_mm}mm`,
-      "--preset-char-width": `${preset.character.width_mm}mm`,
-      "--preset-paren-start": `${preset.parenthetical.inset_start_mm}mm`,
-      "--preset-paren-end": `${preset.parenthetical.inset_end_mm}mm`,
-      "--preset-paren-width": `${preset.parenthetical.width_mm}mm`,
-      "--preset-dial-start": `${preset.dialogue.inset_start_mm}mm`,
-      "--preset-dial-end": `${preset.dialogue.inset_end_mm}mm`,
-      "--preset-dial-width": `${preset.dialogue.width_mm}mm`,
-      "--preset-stage-start": `${preset.stage_direction.inset_start_mm}mm`,
-      "--preset-stage-end": `${preset.stage_direction.inset_end_mm}mm`,
-      "--preset-speaker-col": `${preset.speaker_column_mm ?? 34}mm`,
-      "--preset-speaker-gutter": `${preset.speaker_gutter_mm ?? 4}mm`,
-    } as React.CSSProperties;
+    const cm = CONTEXT_MENU_LABELS[locale];
+
+    const sheetStyle = useMemo(() => {
+      const baseVars: Record<string, string> = template
+        ? buildTemplateCssVars(template, preset)
+        : {
+            "--preset-page-width": `${preset.page_width_mm}mm`,
+            "--preset-page-min-height": `${preset.page_height_mm}mm`,
+            "--preset-margin-top": `${preset.margin_top_mm}mm`,
+            "--preset-margin-bottom": `${preset.margin_bottom_mm}mm`,
+            "--preset-margin-start": `${preset.margin_inline_start_mm}mm`,
+            "--preset-margin-end": `${preset.margin_inline_end_mm}mm`,
+            "--preset-char-start": `${preset.character.inset_start_mm}mm`,
+            "--preset-char-end": `${preset.character.inset_end_mm}mm`,
+            "--preset-char-width": `${preset.character.width_mm}mm`,
+            "--preset-paren-start": `${preset.parenthetical.inset_start_mm}mm`,
+            "--preset-paren-end": `${preset.parenthetical.inset_end_mm}mm`,
+            "--preset-paren-width": `${preset.parenthetical.width_mm}mm`,
+            "--preset-dial-start": `${preset.dialogue.inset_start_mm}mm`,
+            "--preset-dial-end": `${preset.dialogue.inset_end_mm}mm`,
+            "--preset-dial-width": `${preset.dialogue.width_mm}mm`,
+            "--preset-stage-start": `${preset.stage_direction.inset_start_mm}mm`,
+            "--preset-stage-end": `${preset.stage_direction.inset_end_mm}mm`,
+            "--preset-speaker-col": `${preset.speaker_column_mm ?? 34}mm`,
+            "--preset-speaker-gutter": `${preset.speaker_gutter_mm ?? 4}mm`,
+          };
+      baseVars["--canvas-zoom"] = String(zoomPercent / 100);
+      if (zoomPercent !== 100) {
+        baseVars.zoom = `${zoomPercent}%`;
+      }
+      return baseVars as CSSProperties;
+    }, [preset, template, zoomPercent]);
 
     return (
       <div
-        className={paginatedMode ? "canvas-scroller canvas-scroller--paginated" : "canvas-scroller canvas-scroller--focus"}
-        dir={dir}
-        lang={locale}
+        className={
+          paginatedMode
+            ? "canvas-scroller canvas-scroller--paginated"
+            : "canvas-scroller canvas-scroller--focus"
+        }
+        dir={effectiveScriptDir}
+        lang={effectiveScriptDir === "rtl" ? "fa" : "en"}
       >
         <div
           className="script-sheet"
+          dir={effectiveScriptDir}
           data-layout-style={preset.style}
           data-font-preset={fontPreset}
           data-view={paginatedMode ? "paginated" : "focus"}
-          data-paper={preset.paper_size}
-          style={presetStyle}
+          data-paper={template?.paper_size ?? preset.paper_size}
+          data-dialogue-layout={template?.dialogue_layout}
+          data-speaker-suffix={template?.speaker_suffix}
+          data-per-block-auto-dir={template ? String(template.per_block_auto_dir) : undefined}
+          style={sheetStyle}
         >
           {paginatedMode && (
             <div className="sheet-header" aria-hidden="true">
@@ -500,7 +1326,11 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
             </div>
           )}
 
-          <div ref={mountRef} className="script-editor-mount" />
+          <div
+            ref={mountRef}
+            className="script-editor-mount"
+            onContextMenu={handleEditorContextMenu}
+          />
         </div>
 
         <SmartTypePopover
@@ -514,6 +1344,149 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           onHover={setPopoverIndex}
           onClose={closePopover}
         />
+
+        {contextMenu.open && (
+          <ul
+            role="menu"
+            aria-label={cm.menuLabel}
+            data-editor-context-menu="true"
+            className="context-menu"
+            dir={dir}
+            style={{
+              position: "fixed",
+              insetBlockStart: `${contextMenu.top}px`,
+              insetInlineStart: `${contextMenu.inlineStart}px`,
+              zIndex: 1000,
+              minInlineSize: "224px",
+              maxBlockSize: "calc(100vh - 16px)",
+              overflowY: "auto",
+              margin: 0,
+              padding: "var(--space-1)",
+              listStyle: "none",
+              backgroundColor: "var(--color-surface-overlay)",
+              border: "1px solid var(--color-border-subtle)",
+              borderRadius: "var(--radius-2)",
+              boxShadow: "0 8px 24px oklch(0 0 0 / 0.28)",
+            }}
+          >
+            {CONTEXT_ELEMENT_KINDS.map((kind) => (
+              <li key={kind} role="none">
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={contextMenu.activeKind === kind}
+                  className={
+                    contextMenu.activeKind === kind
+                      ? "dropdown-item dropdown-item--selected"
+                      : "dropdown-item"
+                  }
+                  onClick={() =>
+                    runContextAction((ed) => {
+                      setBlockKind(ed, kind);
+                      onActiveKindChangeRef.current(kind);
+                    })
+                  }
+                >
+                  <span>{cm[kind]}</span>
+                </button>
+              </li>
+            ))}
+
+            <li role="separator" className="context-menu-separator" />
+
+            {CONTEXT_MARK_ITEMS.map(({ mark, key }) => {
+              const active = contextMenu.activeMarks.includes(mark);
+              return (
+                <li key={mark} role="none">
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={active}
+                    className={active ? "dropdown-item dropdown-item--selected" : "dropdown-item"}
+                    onClick={() => runContextAction((ed) => toggleInlineMark(ed, mark))}
+                  >
+                    <span>{cm[key]}</span>
+                  </button>
+                </li>
+              );
+            })}
+
+            <li role="separator" className="context-menu-separator" />
+
+            <li role="none">
+              <button
+                type="button"
+                role="menuitem"
+                className="dropdown-item"
+                onClick={() => runContextAction((ed) => toggleDualDialogue(ed))}
+              >
+                <span>{cm.dual_dialogue}</span>
+              </button>
+            </li>
+
+            <li role="separator" className="context-menu-separator" />
+
+            {(
+              [
+                ["auto", cm.dirAuto],
+                ["rtl", cm.dirRtl],
+                ["ltr", cm.dirLtr],
+              ] as const
+            ).map(([dirVal, label]) => {
+              const active =
+                contextMenu.activeBlockDir === dirVal ||
+                (dirVal === "auto" && contextMenu.activeBlockDir === null);
+              return (
+                <li key={dirVal} role="none">
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    className={active ? "dropdown-item dropdown-item--selected" : "dropdown-item"}
+                    onClick={() => runContextAction((ed) => setBlockDirection(ed, dirVal))}
+                  >
+                    <span>{label}</span>
+                  </button>
+                </li>
+              );
+            })}
+
+            <li role="separator" className="context-menu-separator" />
+
+            <li role="none">
+              <button
+                type="button"
+                role="menuitem"
+                className="dropdown-item"
+                disabled={!contextMenu.hasSelection}
+                onClick={() => handleClipboardAction("cut")}
+              >
+                <span>{cm.cut}</span>
+              </button>
+            </li>
+            <li role="none">
+              <button
+                type="button"
+                role="menuitem"
+                className="dropdown-item"
+                disabled={!contextMenu.hasSelection}
+                onClick={() => handleClipboardAction("copy")}
+              >
+                <span>{cm.copy}</span>
+              </button>
+            </li>
+            <li role="none">
+              <button
+                type="button"
+                role="menuitem"
+                className="dropdown-item"
+                onClick={() => handleClipboardAction("paste")}
+              >
+                <span>{cm.paste}</span>
+              </button>
+            </li>
+          </ul>
+        )}
       </div>
     );
   }

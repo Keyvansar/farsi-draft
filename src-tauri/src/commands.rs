@@ -15,9 +15,11 @@ use farsi_draft_core::codecs::fdx::{export_fdx, import_fdx};
 use farsi_draft_core::codecs::fountain::{export_fountain, import_fountain};
 use farsi_draft_core::codecs::markdown::{export_markdown, import_markdown};
 use farsi_draft_core::codecs::pdf_typst::{export_pdf_with_options, PdfExportOptions};
+use farsi_draft_core::fonts::{list_available_fonts, FontCatalogEntry};
 use farsi_draft_core::model::{
-    blank_document, new_id, starter_screenplay, starter_stage_play, BeatCard, ElementKind,
-    LayoutPreset, LayoutStyle, PaperSize, ScriptBlock, ScriptDocument, ScriptMode, TitlePage,
+    blank_document, default_template_id_for_layout, new_id, starter_screenplay, starter_stage_play,
+    BeatCard, DialogueLayout, ElementKind, LayoutPreset, LayoutStyle, PaperSize, ScriptBlock,
+    ScriptDirection, ScriptDocument, ScriptMode, TemplateDefinition, TitlePage,
 };
 use farsi_draft_core::pagination::{paginate_document, PaginationMap};
 use farsi_draft_core::persian::{
@@ -26,11 +28,14 @@ use farsi_draft_core::persian::{
 use farsi_draft_core::smart_type::{SmartTypeCategory, SmartTypeIndex};
 use farsi_draft_core::storage::{ProjectStore, SnapshotMeta};
 
+use crate::templates::TemplateStore;
+
 const MAX_IMPORT_BYTES: u64 = 20 * 1024 * 1024; // 20 MB guard aligned with codecs
 
 pub struct ProjectSession {
     pub document: ScriptDocument,
     pub store: ProjectStore,
+    pub templates: TemplateStore,
     pub file_path: Option<PathBuf>,
     pub smart_type: SmartTypeIndex,
     pub pagination: PaginationMap,
@@ -42,6 +47,7 @@ pub struct ProjectStateDto {
     pub document: ScriptDocument,
     pub pagination: PaginationMap,
     pub preset: LayoutPreset,
+    pub template: TemplateDefinition,
     pub file_path: Option<String>,
     pub dirty: bool,
 }
@@ -55,12 +61,16 @@ pub struct DocumentMetaPatch {
     pub title_page: Option<TitlePage>,
     pub watermark_text: Option<Option<String>>,
     pub custom_smart_type: Option<Vec<(String, String)>>,
+    pub script_direction: Option<ScriptDirection>,
+    pub template_id: Option<String>,
+    pub custom_template: Option<TemplateDefinition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncResponseDto {
     pub pagination: PaginationMap,
     pub preset: LayoutPreset,
+    pub template: TemplateDefinition,
     pub dirty: bool,
 }
 
@@ -109,8 +119,29 @@ fn lock_session<'a>(
         .map_err(|_| "project session mutex poisoned".to_string())
 }
 
+fn layout_style_for_template(tpl: &TemplateDefinition) -> LayoutStyle {
+    match tpl.dialogue_layout {
+        DialogueLayout::StackedBlock => LayoutStyle::FinalDraftRtlBlock,
+        DialogueLayout::InlineHangingColumn => LayoutStyle::IranianClassicInline,
+    }
+}
+
+fn font_preset_for_template(tpl: &TemplateDefinition) -> String {
+    if tpl.default_font_family.eq_ignore_ascii_case("parastoo") {
+        "parastoo".to_string()
+    } else if tpl.default_font_family.eq_ignore_ascii_case("vazirmatn") {
+        "vazirmatn".to_string()
+    } else {
+        tpl.default_font_family.clone()
+    }
+}
+
 impl ProjectSession {
     pub fn new() -> Self {
+        Self::with_template_store(TemplateStore::in_memory())
+    }
+
+    pub fn with_template_store(templates: TemplateStore) -> Self {
         let document = starter_screenplay();
         let store = ProjectStore::open_in_memory().expect("in-memory SQLite store must initialize");
         let smart_type = SmartTypeIndex::from_document(&document);
@@ -118,6 +149,7 @@ impl ProjectSession {
         Self {
             document,
             store,
+            templates,
             file_path: None,
             smart_type,
             pagination,
@@ -131,10 +163,13 @@ impl ProjectSession {
     }
 
     pub fn state_dto(&self) -> ProjectStateDto {
+        let template = self.document.effective_template();
+        let preset = LayoutPreset::from_template(&template);
         ProjectStateDto {
             document: self.document.clone(),
             pagination: self.pagination.clone(),
-            preset: LayoutPreset::for_layout(self.document.layout_style, self.document.paper_size),
+            preset,
+            template,
             file_path: self
                 .file_path
                 .as_ref()
@@ -148,6 +183,7 @@ impl ProjectSession {
         mode: ScriptMode,
         layout_style: LayoutStyle,
         template: Option<&str>,
+        template_id: Option<&str>,
     ) -> Result<ProjectStateDto, String> {
         let mut doc = match template.unwrap_or("blank") {
             "sample_screenplay" => starter_screenplay(),
@@ -157,6 +193,17 @@ impl ProjectSession {
         if template == Some("sample_screenplay") || template == Some("sample_stage_play") {
             // Preserve starter defaults unless caller explicitly selects a blank template.
             doc.id = new_id();
+        }
+        if let Some(tid) = template_id {
+            if let Some(tpl) = self.templates.find_by_id(tid) {
+                doc.template_id = tpl.id.clone();
+                doc.script_direction = tpl.default_direction;
+                doc.mode = tpl.base_mode;
+                doc.paper_size = tpl.paper_size;
+                doc.layout_style = layout_style_for_template(&tpl);
+                doc.font_preset = font_preset_for_template(&tpl);
+                doc.custom_template = if tpl.is_builtin { None } else { Some(tpl) };
+            }
         }
         self.document = doc;
         self.store = ProjectStore::open_in_memory().map_err(|e| e.to_string())?;
@@ -240,11 +287,37 @@ impl ProjectSession {
     ) -> SyncResponseDto {
         self.document.blocks = blocks;
         if let Some(patch) = meta {
+            let has_template_override =
+                patch.custom_template.is_some() || patch.template_id.is_some();
+            if let Some(tpl) = patch.custom_template {
+                self.document.template_id =
+                    patch.template_id.clone().unwrap_or_else(|| tpl.id.clone());
+                self.document.custom_template = Some(tpl);
+            } else if let Some(id) = patch.template_id {
+                self.document.template_id = id.clone();
+                if let Some(found) = self.templates.find_by_id(&id) {
+                    if found.is_builtin {
+                        self.document.custom_template = None;
+                        self.document.layout_style = layout_style_for_template(&found);
+                        self.document.paper_size = found.paper_size;
+                        self.document.font_preset = font_preset_for_template(&found);
+                    } else {
+                        self.document.custom_template = Some(found);
+                    }
+                }
+            }
+            if let Some(dir) = patch.script_direction {
+                self.document.script_direction = dir;
+            }
             if let Some(mode) = patch.mode {
                 self.document.mode = mode;
             }
             if let Some(layout_style) = patch.layout_style {
                 self.document.layout_style = layout_style;
+                if !has_template_override && self.document.custom_template.is_none() {
+                    self.document.template_id =
+                        default_template_id_for_layout(layout_style).to_string();
+                }
             }
             if let Some(font_preset) = patch.font_preset {
                 self.document.font_preset = font_preset;
@@ -264,9 +337,12 @@ impl ProjectSession {
         }
         self.dirty = true;
         self.refresh_derived();
+        let template = self.document.effective_template();
+        let preset = LayoutPreset::from_template(&template);
         SyncResponseDto {
             pagination: self.pagination.clone(),
-            preset: LayoutPreset::for_layout(self.document.layout_style, self.document.paper_size),
+            preset,
+            template,
             dirty: self.dirty,
         }
     }
@@ -292,10 +368,11 @@ impl ProjectSession {
             self.dirty = true;
         }
         self.refresh_derived();
+        let preset = LayoutPreset::from_template(&self.document.effective_template());
         HygieneResponseDto {
             document: self.document.clone(),
             pagination: self.pagination.clone(),
-            preset: LayoutPreset::for_layout(self.document.layout_style, self.document.paper_size),
+            preset,
             report,
             dirty: self.dirty,
         }
@@ -351,6 +428,8 @@ impl ProjectSession {
                     },
                     color_tag: Some(beat.color.clone()),
                     dual_columns: None,
+                    dir: None,
+                    spans: None,
                 });
                 if !beat.body.trim().is_empty() {
                     self.document.blocks.push(ScriptBlock {
@@ -361,6 +440,8 @@ impl ProjectSession {
                         synopsis: None,
                         color_tag: None,
                         dual_columns: None,
+                        dir: None,
+                        spans: None,
                     });
                 }
                 self.refresh_derived();
@@ -525,6 +606,39 @@ impl ProjectSession {
         self.refresh_derived();
         Ok(self.state_dto())
     }
+
+    pub fn save_custom_template(
+        &mut self,
+        template: TemplateDefinition,
+    ) -> Result<Vec<TemplateDefinition>, String> {
+        let target_id = template.id.trim().to_string();
+        let all = self.templates.save_custom(template)?;
+        let matches_active = self.document.template_id == target_id
+            || self
+                .document
+                .custom_template
+                .as_ref()
+                .is_some_and(|c| c.id == target_id);
+        if matches_active {
+            self.document.custom_template = self.templates.find_by_id(&target_id);
+            self.refresh_derived();
+        }
+        Ok(all)
+    }
+
+    pub fn delete_custom_template(
+        &mut self,
+        template_id: &str,
+    ) -> Result<Vec<TemplateDefinition>, String> {
+        self.templates.delete_custom(template_id)
+    }
+
+    pub fn update_custom_smart_type(&mut self, entries: Vec<(String, String)>) -> ProjectStateDto {
+        self.document.custom_smart_type = entries;
+        self.dirty = true;
+        self.refresh_derived();
+        self.state_dto()
+    }
 }
 
 impl Default for ProjectSession {
@@ -569,8 +683,14 @@ pub fn new_project(
     mode: ScriptMode,
     layout_style: LayoutStyle,
     template: Option<String>,
+    template_id: Option<String>,
 ) -> Result<ProjectStateDto, String> {
-    lock_session(&state)?.new_project(mode, layout_style, template.as_deref())
+    lock_session(&state)?.new_project(
+        mode,
+        layout_style,
+        template.as_deref(),
+        template_id.as_deref(),
+    )
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -697,6 +817,42 @@ pub fn import_document(
     lock_session(&state)?.import_document(&format, &path)
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_system_fonts() -> Vec<FontCatalogEntry> {
+    list_available_fonts()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_templates(
+    state: State<'_, Mutex<ProjectSession>>,
+) -> Result<Vec<TemplateDefinition>, String> {
+    Ok(lock_session(&state)?.templates.list_all())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn save_custom_template(
+    state: State<'_, Mutex<ProjectSession>>,
+    template: TemplateDefinition,
+) -> Result<Vec<TemplateDefinition>, String> {
+    lock_session(&state)?.save_custom_template(template)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn delete_custom_template(
+    state: State<'_, Mutex<ProjectSession>>,
+    template_id: String,
+) -> Result<Vec<TemplateDefinition>, String> {
+    lock_session(&state)?.delete_custom_template(&template_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn update_custom_smart_type(
+    state: State<'_, Mutex<ProjectSession>>,
+    entries: Vec<(String, String)>,
+) -> Result<ProjectStateDto, String> {
+    Ok(lock_session(&state)?.update_custom_smart_type(entries))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,6 +872,7 @@ mod tests {
                 ScriptMode::StagePlay,
                 LayoutStyle::IranianClassicInline,
                 Some("blank"),
+                None,
             )
             .expect("blank project");
         assert_eq!(blank.document.mode, ScriptMode::StagePlay);
@@ -728,6 +885,7 @@ mod tests {
                 ScriptMode::StagePlay,
                 LayoutStyle::IranianClassicInline,
                 Some("sample_stage_play"),
+                None,
             )
             .expect("sample stage play");
         assert_eq!(stage.document.mode, ScriptMode::StagePlay);
@@ -736,6 +894,18 @@ mod tests {
             .blocks
             .iter()
             .any(|b| b.kind == ElementKind::ActHeading));
+
+        let moscow = session
+            .new_project(
+                ScriptMode::Screenplay,
+                LayoutStyle::FinalDraftRtlBlock,
+                Some("blank"),
+                Some("moscow_stage_play"),
+            )
+            .expect("moscow template project");
+        assert_eq!(moscow.document.template_id, "moscow_stage_play");
+        assert_eq!(moscow.document.mode, ScriptMode::StagePlay);
+        assert_eq!(moscow.template.default_font_family, "B Lotus");
     }
 
     #[test]
@@ -750,6 +920,8 @@ mod tests {
             synopsis: None,
             color_tag: None,
             dual_columns: None,
+            dir: None,
+            spans: None,
         });
         let sync = session.sync_blocks_and_paginate(
             blocks,
@@ -834,6 +1006,7 @@ mod tests {
                 ScriptMode::Screenplay,
                 LayoutStyle::FinalDraftRtlBlock,
                 Some("blank"),
+                None,
             )
             .expect("reset");
         let loaded = reopened
@@ -905,5 +1078,109 @@ mod tests {
             !missing_fdrst.exists(),
             "open_project must not create a file when path does not exist"
         );
+    }
+
+    #[test]
+    fn template_store_save_reload_delete_and_reject_builtin() {
+        let dir = std::env::temp_dir().join(format!("farsi_draft_tpl_dir_{}", new_id()));
+        let mut store = TemplateStore::open_in_dir(&dir);
+        assert_eq!(store.list_all().len(), 4);
+
+        let mut custom = TemplateDefinition::builtin_by_id("moscow_stage_play")
+            .expect("moscow built-in")
+            .clone();
+        custom.id = "my_custom_play".to_string();
+        custom.name_fa = "نمایشنامه سفارشی".to_string();
+        custom.name_en = "My Custom Play".to_string();
+        custom.is_builtin = true; // must be forced to false
+
+        let list = store.save_custom(custom.clone()).expect("save custom");
+        assert_eq!(list.len(), 5);
+        let saved = store.find_by_id("my_custom_play").expect("found custom");
+        assert!(!saved.is_builtin);
+        assert_eq!(saved.name_en, "My Custom Play");
+
+        // Reload from disk in a fresh store instance
+        let mut reloaded = TemplateStore::open_in_dir(&dir);
+        assert_eq!(reloaded.list_all().len(), 5);
+        assert!(reloaded.find_by_id("my_custom_play").is_some());
+
+        // Reject deleting built-in template
+        assert!(reloaded.delete_custom("moscow_stage_play").is_err());
+        assert!(reloaded.delete_custom("final_draft_rtl_block").is_err());
+
+        // Delete custom template and verify persisted removal
+        let after_delete = reloaded.delete_custom("my_custom_play").expect("delete custom");
+        assert_eq!(after_delete.len(), 4);
+        let reloaded_after = TemplateStore::open_in_dir(&dir);
+        assert_eq!(reloaded_after.list_all().len(), 4);
+        assert!(reloaded_after.find_by_id("my_custom_play").is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn meta_patch_updates_direction_builtin_and_custom_templates() {
+        let mut session = ProjectSession::new();
+        let blocks = session.document.blocks.clone();
+
+        // Switch direction & moscow_stage_play built-in
+        let sync1 = session.sync_blocks_and_paginate(
+            blocks.clone(),
+            Some(DocumentMetaPatch {
+                script_direction: Some(ScriptDirection::Ltr),
+                template_id: Some("moscow_stage_play".to_string()),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(session.document.script_direction, ScriptDirection::Ltr);
+        assert_eq!(session.document.template_id, "moscow_stage_play");
+        assert!(session.document.custom_template.is_none());
+        assert_eq!(sync1.template.id, "moscow_stage_play");
+        assert_eq!(sync1.preset.speaker_column_mm, Some(26.0));
+
+        // Switch to documentary_multilingual built-in
+        let sync2 = session.sync_blocks_and_paginate(
+            blocks.clone(),
+            Some(DocumentMetaPatch {
+                template_id: Some("documentary_multilingual".to_string()),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(session.document.template_id, "documentary_multilingual");
+        assert!(sync2.template.per_block_auto_dir);
+        assert_eq!(sync2.preset.speaker_column_mm, Some(28.0));
+
+        // Apply custom_template snapshot directly
+        let mut custom = sync2.template.clone();
+        custom.id = "custom_docu".to_string();
+        custom.is_builtin = false;
+        custom.speaker_column_mm = 30.0;
+        let sync3 = session.sync_blocks_and_paginate(
+            blocks,
+            Some(DocumentMetaPatch {
+                custom_template: Some(custom),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(sync3.template.id, "custom_docu");
+        assert_eq!(sync3.preset.speaker_column_mm, Some(30.0));
+        assert!(session.document.custom_template.is_some());
+    }
+
+    #[test]
+    fn update_custom_smart_type_updates_suggestions_and_marks_dirty() {
+        let mut session = ProjectSession::new();
+        assert!(!session.dirty);
+
+        let dto = session.update_custom_smart_type(vec![
+            ("character".to_string(), "فرهاد".to_string()),
+            ("location".to_string(), "تماشاخانه سنگلج".to_string()),
+        ]);
+        assert!(dto.dirty);
+        assert_eq!(dto.document.custom_smart_type.len(), 2);
+
+        let chars = session.query_smart_type(SmartTypeCategory::Character, "ف", 0, Some(5));
+        assert!(chars.iter().any(|c| c == "فرهاد"));
     }
 }

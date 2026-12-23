@@ -12,12 +12,18 @@ import {
   isPersianChar,
   toPersianDigits,
 } from "./persianLocal";
+import {
+  BUILTIN_TEMPLATES,
+  resolveEffectiveTemplate,
+  templateToLayoutPreset,
+} from "./templates";
 import type {
   BeatCard,
   BlockPageSpan,
   CharacterReport,
   DocumentMetaPatch,
   ExportResultDto,
+  FontCatalogEntry,
   HygieneReport,
   HygieneResponseDto,
   LayoutPreset,
@@ -36,13 +42,27 @@ import type {
   SmartTypeCategory,
   SnapshotMeta,
   SyncResponseDto,
+  TemplateDefinition,
   ZwnjSuggestion,
 } from "./types";
 
 const ZWNJ = "\u200C";
 const STORAGE_DOC_KEY = "farsi-draft:doc:v1";
 const STORAGE_SNAP_KEY = "farsi-draft:snapshots:v1";
+const STORAGE_TEMPLATES_KEY = "farsi-draft:templates:v1";
 const MAX_SNAPSHOTS = 50;
+
+const BROWSER_FONT_CATALOG: FontCatalogEntry[] = [
+  { family: "Vazirmatn", is_bundled: true, has_bold: true, has_italic: false },
+  { family: "Parastoo", is_bundled: true, has_bold: true, has_italic: false },
+  { family: "IBM Plex Sans", is_bundled: true, has_bold: true, has_italic: false },
+  { family: "B Lotus", is_bundled: false, has_bold: true, has_italic: false },
+  { family: "B Nazanin", is_bundled: false, has_bold: true, has_italic: false },
+  { family: "Calibri", is_bundled: false, has_bold: true, has_italic: true },
+  { family: "B Mitra", is_bundled: false, has_bold: true, has_italic: false },
+  { family: "Tahoma", is_bundled: false, has_bold: true, has_italic: false },
+  { family: "Arial", is_bundled: false, has_bold: true, has_italic: true },
+];
 
 const DEFAULT_INTROS_SCREENPLAY = ["داخلی.", "خارجی.", "داخلی/خارجی."];
 const DEFAULT_INTROS_STAGE = ["پرده", "صحنه", "داخلی.", "خارجی."];
@@ -234,8 +254,11 @@ function stripCharacterExtension(raw: string): string {
   return normalizePersianText(raw).replace(/\s*\([^)]*\)\s*/g, " ").trim();
 }
 
-export function paginateDocumentLocal(doc: ScriptDocument): PaginationMap {
-  const preset = getLayoutPreset(doc.layout_style, doc.paper_size);
+export function paginateDocumentLocal(
+  doc: ScriptDocument,
+  allTemplates?: TemplateDefinition[]
+): PaginationMap {
+  const preset = templateToLayoutPreset(resolveEffectiveTemplate(doc, allTemplates));
   const maxLines = preset.lines_per_page;
   const pages: PageSlice[] = [{ page_number: 1, items: [] }];
   const blockLocations: BlockPageSpan[] = [];
@@ -522,7 +545,11 @@ function formatDuration(totalSeconds: number): { latin: string; fa: string } {
   return { latin, fa: toPersianDigits(latin) };
 }
 
-function computeAnalyticsLocal(doc: ScriptDocument, pagination: PaginationMap): ScriptAnalytics {
+function computeAnalyticsLocal(
+  doc: ScriptDocument,
+  pagination: PaginationMap,
+  allTemplates?: TemplateDefinition[]
+): ScriptAnalytics {
   let dialogueWords = 0;
   let actionWords = 0;
   let totalScenes = 0;
@@ -612,7 +639,7 @@ function computeAnalyticsLocal(doc: ScriptDocument, pagination: PaginationMap): 
   const totalSeconds = dialogueSeconds + actionSeconds + totalScenes * 3;
   const dur = formatDuration(totalSeconds);
 
-  const preset = getLayoutPreset(doc.layout_style, doc.paper_size);
+  const preset = templateToLayoutPreset(resolveEffectiveTemplate(doc, allTemplates));
   const lastPage = pagination.pages[pagination.pages.length - 1];
   const lastPageLines = lastPage ? lastPage.items.reduce((sum, i) => sum + i.line_count, 0) : 0;
   const totalLines = (pagination.total_pages - 1) * preset.lines_per_page + lastPageLines;
@@ -670,23 +697,68 @@ class BrowserSession {
   filePath: string | null = null;
   dirty = false;
   snapshots: StoredSnapshot[] = [];
+  customTemplates: TemplateDefinition[] = [];
 
   constructor() {
-    this.doc = this.loadInitialDoc();
+    this.customTemplates = this.loadCustomTemplates();
+    this.doc = this.loadPersistedDoc();
     this.snapshots = this.loadSnapshots();
   }
 
-  private loadInitialDoc(): ScriptDocument {
+  private normalizeLoadedDoc(parsed: ScriptDocument): ScriptDocument {
+    const defaultTplId =
+      parsed.layout_style === "iranian_classic_inline"
+        ? "iranian_classic_inline"
+        : "final_draft_rtl_block";
+    return {
+      ...parsed,
+      script_direction: parsed.script_direction ?? "rtl",
+      template_id: parsed.template_id ?? defaultTplId,
+      custom_template: parsed.custom_template ?? null,
+      title_page: {
+        ...parsed.title_page,
+        cast_list: parsed.title_page?.cast_list ?? null,
+        notes: parsed.title_page?.notes ?? null,
+      },
+    };
+  }
+
+  private loadPersistedDoc(): ScriptDocument {
     try {
       const raw = localStorage.getItem(STORAGE_DOC_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as ScriptDocument;
-        if (parsed && Array.isArray(parsed.blocks)) return parsed;
+        if (parsed && Array.isArray(parsed.blocks)) {
+          return this.normalizeLoadedDoc(parsed);
+        }
       }
     } catch {
       // Ignore corrupt localStorage and start from starter screenplay.
     }
     return createStarterScreenplay();
+  }
+
+  private loadCustomTemplates(): TemplateDefinition[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_TEMPLATES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as TemplateDefinition[];
+        if (Array.isArray(parsed)) {
+          return parsed.filter((t) => t && typeof t.id === "string" && !t.is_builtin);
+        }
+      }
+    } catch {
+      // Ignore corrupt template storage.
+    }
+    return [];
+  }
+
+  private persistCustomTemplates() {
+    try {
+      localStorage.setItem(STORAGE_TEMPLATES_KEY, JSON.stringify(this.customTemplates));
+    } catch {
+      // Storage quota exceeded — leave in memory.
+    }
   }
 
   private loadSnapshots(): StoredSnapshot[] {
@@ -718,17 +790,80 @@ class BrowserSession {
     }
   }
 
+  listTemplates(): TemplateDefinition[] {
+    return structuredClone([...BUILTIN_TEMPLATES, ...this.customTemplates]);
+  }
+
+  saveCustomTemplate(template: TemplateDefinition): TemplateDefinition[] {
+    if (BUILTIN_TEMPLATES.some((t) => t.id === template.id)) {
+      throw new Error(`cannot overwrite built-in template: ${template.id}`);
+    }
+    const clean: TemplateDefinition = {
+      ...structuredClone(template),
+      is_builtin: false,
+    };
+    const idx = this.customTemplates.findIndex((t) => t.id === clean.id);
+    if (idx >= 0) {
+      this.customTemplates[idx] = clean;
+    } else {
+      this.customTemplates.push(clean);
+    }
+    this.persistCustomTemplates();
+    if (this.doc.custom_template?.id === clean.id) {
+      this.doc.custom_template = structuredClone(clean);
+    }
+    return this.listTemplates();
+  }
+
+  deleteCustomTemplate(templateId: string): TemplateDefinition[] {
+    if (BUILTIN_TEMPLATES.some((t) => t.id === templateId)) {
+      throw new Error(`cannot delete built-in template: ${templateId}`);
+    }
+    const next = this.customTemplates.filter((t) => t.id !== templateId);
+    if (next.length === this.customTemplates.length) {
+      throw new Error(`template not found: ${templateId}`);
+    }
+    this.customTemplates = next;
+    this.persistCustomTemplates();
+    if (this.doc.template_id === templateId) {
+      this.doc.template_id =
+        this.doc.layout_style === "iranian_classic_inline"
+          ? "iranian_classic_inline"
+          : "final_draft_rtl_block";
+    }
+    if (this.doc.custom_template?.id === templateId) {
+      this.doc.custom_template = null;
+    }
+    return this.listTemplates();
+  }
+
+  effectiveTemplate(): TemplateDefinition {
+    return resolveEffectiveTemplate(this.doc, this.listTemplates());
+  }
+
+  effectivePreset(): LayoutPreset {
+    return templateToLayoutPreset(this.effectiveTemplate());
+  }
+
   stateDto(): ProjectStateDto {
+    const allTemplates = this.listTemplates();
+    const tpl = resolveEffectiveTemplate(this.doc, allTemplates);
     return {
       document: structuredClone(this.doc),
-      pagination: paginateDocumentLocal(this.doc),
-      preset: getLayoutPreset(this.doc.layout_style, this.doc.paper_size),
+      pagination: paginateDocumentLocal(this.doc, allTemplates),
+      preset: templateToLayoutPreset(tpl),
+      template: structuredClone(tpl),
       file_path: this.filePath,
       dirty: this.dirty,
     };
   }
 
-  newProject(mode: ScriptMode, layoutStyle: LayoutStyle, template?: ProjectTemplate): ProjectStateDto {
+  newProject(
+    mode: ScriptMode,
+    layoutStyle: LayoutStyle,
+    template?: ProjectTemplate,
+    templateId?: string | null
+  ): ProjectStateDto {
     if (template === "sample_screenplay") {
       this.doc = createStarterScreenplay();
       this.doc.id = generateId("doc");
@@ -736,7 +871,21 @@ class BrowserSession {
       this.doc = createStarterStagePlay();
       this.doc.id = generateId("doc");
     } else {
-      this.doc = createBlankDocument(mode, layoutStyle);
+      this.doc = createBlankDocument(mode, layoutStyle, templateId ?? undefined);
+      if (templateId) {
+        const matched = this.listTemplates().find((t) => t.id === templateId);
+        if (matched) {
+          this.doc.template_id = matched.id;
+          this.doc.paper_size = matched.paper_size;
+          this.doc.script_direction = matched.default_direction;
+          this.doc.layout_style =
+            matched.dialogue_layout === "stacked_block"
+              ? "final_draft_rtl_block"
+              : "iranian_classic_inline";
+          this.doc.font_preset =
+            matched.default_font_family.toLowerCase() === "parastoo" ? "parastoo" : "vazirmatn";
+        }
+      }
     }
     this.filePath = null;
     this.dirty = false;
@@ -745,7 +894,7 @@ class BrowserSession {
   }
 
   saveProject(path?: string | null, document?: ScriptDocument | null): ProjectStateDto {
-    if (document) this.doc = structuredClone(document);
+    if (document) this.doc = this.normalizeLoadedDoc(structuredClone(document));
     if (path) this.filePath = path;
     this.dirty = false;
     this.persistDoc();
@@ -775,7 +924,7 @@ class BrowserSession {
     const target = this.snapshots.find((s) => s.id === snapshotId);
     if (!target) throw new Error(`snapshot not found: ${snapshotId}`);
     this.createSnapshot("پیش از بازیابی نسخه");
-    this.doc = JSON.parse(target.payload_json) as ScriptDocument;
+    this.doc = this.normalizeLoadedDoc(JSON.parse(target.payload_json) as ScriptDocument);
     this.dirty = true;
     this.persistDoc();
     return this.stateDto();
@@ -791,13 +940,33 @@ class BrowserSession {
       if (meta.title_page !== undefined) this.doc.title_page = meta.title_page;
       if (meta.watermark_text !== undefined) this.doc.watermark_text = meta.watermark_text;
       if (meta.custom_smart_type !== undefined) this.doc.custom_smart_type = meta.custom_smart_type;
+      if (meta.script_direction !== undefined) this.doc.script_direction = meta.script_direction;
+      if (meta.template_id !== undefined) {
+        this.doc.template_id = meta.template_id;
+        if (meta.custom_template === undefined) {
+          this.doc.custom_template = null;
+        }
+      }
+      if (meta.custom_template !== undefined) {
+        this.doc.custom_template = structuredClone(meta.custom_template);
+      }
     }
     this.dirty = true;
+    const allTemplates = this.listTemplates();
+    const tpl = resolveEffectiveTemplate(this.doc, allTemplates);
     return {
-      pagination: paginateDocumentLocal(this.doc),
-      preset: getLayoutPreset(this.doc.layout_style, this.doc.paper_size),
+      pagination: paginateDocumentLocal(this.doc, allTemplates),
+      preset: templateToLayoutPreset(tpl),
+      template: structuredClone(tpl),
       dirty: this.dirty,
     };
+  }
+
+  updateCustomSmartType(entries: [string, string][]): ProjectStateDto {
+    this.doc.custom_smart_type = structuredClone(entries);
+    this.dirty = true;
+    this.persistDoc();
+    return this.stateDto();
   }
 
   runHygiene(): HygieneResponseDto {
@@ -850,10 +1019,11 @@ class BrowserSession {
       this.dirty = true;
     }
 
+    const allTemplates = this.listTemplates();
     return {
       document: structuredClone(this.doc),
-      pagination: paginateDocumentLocal(this.doc),
-      preset: getLayoutPreset(this.doc.layout_style, this.doc.paper_size),
+      pagination: paginateDocumentLocal(this.doc, allTemplates),
+      preset: this.effectivePreset(),
       report,
       dirty: this.dirty,
     };
@@ -974,8 +1144,9 @@ export const browserFallback = {
   newProject: async (
     mode: ScriptMode,
     layoutStyle: LayoutStyle,
-    template?: ProjectTemplate
-  ): Promise<ProjectStateDto> => getSession().newProject(mode, layoutStyle, template),
+    template?: ProjectTemplate,
+    templateId?: string | null
+  ): Promise<ProjectStateDto> => getSession().newProject(mode, layoutStyle, template, templateId),
   openProject: async (_path: string): Promise<ProjectStateDto> => getSession().stateDto(),
   saveProject: async (path?: string | null, document?: ScriptDocument | null): Promise<ProjectStateDto> =>
     getSession().saveProject(path, document),
@@ -1004,10 +1175,23 @@ export const browserFallback = {
   ): Promise<ProjectStateDto> => getSession().linkBeatToScene(beatId, sceneId, createSceneIfNone),
   reorderScenes: async (sceneIds: string[]): Promise<ProjectStateDto> => getSession().reorderScenes(sceneIds),
   getScriptAnalytics: async (): Promise<ScriptAnalytics> => {
-    const doc = getSession().doc;
-    return computeAnalyticsLocal(doc, paginateDocumentLocal(doc));
+    const session = getSession();
+    const allTemplates = session.listTemplates();
+    return computeAnalyticsLocal(
+      session.doc,
+      paginateDocumentLocal(session.doc, allTemplates),
+      allTemplates
+    );
   },
   exportDocument: async (format: string, path: string): Promise<ExportResultDto> =>
     getSession().exportMock(format, path),
   importDocument: async (): Promise<ProjectStateDto> => getSession().stateDto(),
+  listSystemFonts: async (): Promise<FontCatalogEntry[]> => structuredClone(BROWSER_FONT_CATALOG),
+  listTemplates: async (): Promise<TemplateDefinition[]> => getSession().listTemplates(),
+  saveCustomTemplate: async (template: TemplateDefinition): Promise<TemplateDefinition[]> =>
+    getSession().saveCustomTemplate(template),
+  deleteCustomTemplate: async (templateId: string): Promise<TemplateDefinition[]> =>
+    getSession().deleteCustomTemplate(templateId),
+  updateCustomSmartType: async (entries: [string, string][]): Promise<ProjectStateDto> =>
+    getSession().updateCustomSmartType(entries),
 };
