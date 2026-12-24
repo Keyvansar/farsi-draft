@@ -24,10 +24,15 @@ import type {
   InlineMark,
   LayoutPreset,
   PaginationMap,
+  ProductionTag,
+  RevisionSet,
   ScriptBlock,
   ScriptMode,
+  ScriptNote,
   SmartTypeCategory,
+  TagCategory,
   TemplateDefinition,
+  ZwnjLexiconConfig,
 } from "../ipc/types";
 import type { Locale } from "../i18n/messages";
 import { formatNumber, MESSAGES } from "../i18n/messages";
@@ -100,10 +105,28 @@ export interface ScriptEditorProps {
   template?: TemplateDefinition;
   autoZwnjEnabled?: boolean;
   normalizeEnabled?: boolean;
+  zwnjLexicon?: ZwnjLexiconConfig;
+  typewriterScroll?: boolean;
+  notes?: ScriptNote[];
+  revisions?: RevisionSet[];
+  activeRevisionId?: string | null;
+  highlightedCharacter?: string | null;
+  tags?: ProductionTag[];
+  tagCategories?: TagCategory[];
+  tagModeActive?: boolean;
   zoomPercent?: number;
   onBlocksChange: (blocks: ScriptBlock[]) => void;
   onActiveKindChange: (kind: ElementKind) => void;
+  onActiveBlockChange?: (blockId: string | null) => void;
   onSelectionMetaChange?: (meta: SelectionMeta) => void;
+  onRequestAddNote?: (blockId: string) => void;
+  onStoreAlternate?: (blockId: string) => void;
+  onCycleAlternate?: (blockId: string, delta: 1 | -1) => void;
+  onRemoveAlternate?: (blockId: string) => void;
+  onSetBlockCheat?: (blockId: string, deltaOrReset: -1 | 0 | 1) => void;
+  onToggleBookmark?: (blockId: string) => void;
+  onAddTag?: (tag: Omit<ProductionTag, "id">) => void;
+  onTagAllOccurrences?: (categoryId: string, phrase: string) => void;
 }
 
 interface SmartQueryContext {
@@ -219,6 +242,310 @@ function buildFindDecorations(
   return DecorationSet.create(doc, decos);
 }
 
+export interface StudioOverlaysMeta {
+  notes: ScriptNote[];
+  revisions: RevisionSet[];
+  highlightedCharacter: string | null;
+  tags: ProductionTag[];
+  tagCategories: TagCategory[];
+  locale: Locale;
+}
+
+export const studioOverlaysPluginKey = new PluginKey<{
+  meta: StudioOverlaysMeta;
+  decorations: DecorationSet;
+}>("studioOverlaysDecorations");
+
+const revisionStampPluginKey = new PluginKey("revisionAutoStamp");
+
+function normalizeCharacterKey(raw: string): string {
+  return raw
+    .replace(/\([^)]*\)/g, "")
+    .replace(/[:：]/g, "")
+    .replace(/[\u064A\u0649]/g, "ی")
+    .replace(/\u0643/g, "ک")
+    .trim()
+    .toLowerCase();
+}
+
+function codepointOffsetToUtf16(text: string, cpIndex: number): number {
+  if (cpIndex <= 0) return 0;
+  let utf16 = 0;
+  let cp = 0;
+  for (const ch of text) {
+    if (cp >= cpIndex) break;
+    utf16 += ch.length;
+    cp += 1;
+  }
+  return utf16;
+}
+
+function buildStudioOverlayDecorations(
+  doc: EditorState["doc"],
+  meta: StudioOverlaysMeta
+): DecorationSet {
+  const revColorMap = new Map<string, string>();
+  for (const rev of meta.revisions) {
+    revColorMap.set(rev.id, rev.color);
+  }
+  const noteCountMap = new Map<string, number>();
+  for (const note of meta.notes) {
+    if (!note.resolved) {
+      noteCountMap.set(note.block_id, (noteCountMap.get(note.block_id) ?? 0) + 1);
+    }
+  }
+  const tagCatMap = new Map<string, TagCategory>();
+  for (const cat of meta.tagCategories) {
+    tagCatMap.set(cat.id, cat);
+  }
+  const tagsByBlock = new Map<string, ProductionTag[]>();
+  for (const tag of meta.tags) {
+    const arr = tagsByBlock.get(tag.block_id) ?? [];
+    arr.push(tag);
+    tagsByBlock.set(tag.block_id, arr);
+  }
+
+  const targetChar = meta.highlightedCharacter
+    ? normalizeCharacterKey(meta.highlightedCharacter)
+    : null;
+
+  const decorations: Decoration[] = [];
+  let inTargetSpeech = false;
+
+  doc.descendants((node, pos) => {
+    if (node.type.name === "scriptBlock") {
+      const attrs: Record<string, string> = {};
+      const blockId = typeof node.attrs.id === "string" ? node.attrs.id : "";
+      const revId = typeof node.attrs.revisionId === "string" ? node.attrs.revisionId : "";
+      const kind = typeof node.attrs.kind === "string" ? node.attrs.kind : "action";
+
+      if (revId && revColorMap.has(revId)) {
+        attrs["data-revision-color"] = revColorMap.get(revId)!;
+      }
+      const noteCount = blockId ? noteCountMap.get(blockId) ?? 0 : 0;
+      if (noteCount > 0) {
+        attrs["data-note-count"] = String(noteCount);
+      }
+
+      if (targetChar) {
+        if (kind === "character") {
+          inTargetSpeech = normalizeCharacterKey(node.textContent) === targetChar;
+          attrs[inTargetSpeech ? "data-char-match" : "data-char-dim"] = "true";
+        } else if (kind === "dialogue" || kind === "parenthetical") {
+          attrs[inTargetSpeech ? "data-char-match" : "data-char-dim"] = "true";
+        } else {
+          inTargetSpeech = false;
+          if (kind !== "scene_heading" && kind !== "act_heading") {
+            attrs["data-char-dim"] = "true";
+          }
+        }
+      }
+
+      if (Object.keys(attrs).length > 0) {
+        decorations.push(Decoration.node(pos, pos + node.nodeSize, attrs));
+      }
+
+      // Inline Production Tag spans
+      const blockTags = blockId ? tagsByBlock.get(blockId) : undefined;
+      if (blockTags && blockTags.length > 0 && node.textContent.length > 0) {
+        const text = node.textContent;
+        for (const tag of blockTags) {
+          const fromRel = codepointOffsetToUtf16(text, tag.start_char);
+          const toRel = codepointOffsetToUtf16(text, tag.end_char);
+          if (toRel > fromRel && toRel <= text.length) {
+            const cat = tagCatMap.get(tag.category_id);
+            const catLabel = cat
+              ? meta.locale === "fa"
+                ? cat.name_fa
+                : cat.name_en
+              : tag.category_id;
+            decorations.push(
+              Decoration.inline(pos + 1 + fromRel, pos + 1 + toRel, {
+                class: "script-tag-span",
+                "data-tag-color": cat?.color ?? "slate",
+                "data-tag-id": tag.id,
+                "data-tag-label": catLabel,
+                title: `${catLabel}: ${tag.label}`,
+              })
+            );
+          }
+        }
+      }
+
+      // Inline Alternate Take margin cycler widget (‹ 2/3 ›)
+      const alternates = Array.isArray(node.attrs.alternates)
+        ? (node.attrs.alternates as string[])
+        : null;
+      if (blockId && alternates && alternates.length > 1) {
+        const total = alternates.length;
+        const activeIdx =
+          typeof node.attrs.activeAlternateIndex === "number"
+            ? Math.max(0, Math.min(total - 1, node.attrs.activeAlternateIndex))
+            : 0;
+        const widgetLocale = meta.locale;
+        const widget = Decoration.widget(
+          pos + node.nodeSize - 1,
+          () => {
+            const wrap = document.createElement("span");
+            wrap.className = "alt-cycler-widget";
+            wrap.contentEditable = "false";
+            wrap.dataset.altBlockId = blockId;
+            wrap.setAttribute("dir", "ltr");
+
+            const prevBtn = document.createElement("button");
+            prevBtn.type = "button";
+            prevBtn.className = "alt-cycler-btn";
+            prevBtn.dataset.altAction = "prev";
+            prevBtn.dataset.altBlockId = blockId;
+            prevBtn.textContent = "‹";
+            prevBtn.setAttribute(
+              "aria-label",
+              widgetLocale === "fa" ? "برداشت قبلی" : "Previous alternate take"
+            );
+
+            const countSpan = document.createElement("span");
+            countSpan.className = "alt-cycler-count";
+            countSpan.textContent = `${formatNumber(activeIdx + 1, widgetLocale)}/${formatNumber(total, widgetLocale)}`;
+
+            const nextBtn = document.createElement("button");
+            nextBtn.type = "button";
+            nextBtn.className = "alt-cycler-btn";
+            nextBtn.dataset.altAction = "next";
+            nextBtn.dataset.altBlockId = blockId;
+            nextBtn.textContent = "›";
+            nextBtn.setAttribute(
+              "aria-label",
+              widgetLocale === "fa" ? "برداشت بعدی" : "Next alternate take"
+            );
+
+            const addBtn = document.createElement("button");
+            addBtn.type = "button";
+            addBtn.className = "alt-cycler-btn alt-cycler-btn--add";
+            addBtn.dataset.altAction = "add";
+            addBtn.dataset.altBlockId = blockId;
+            addBtn.textContent = "+";
+            addBtn.setAttribute(
+              "aria-label",
+              widgetLocale === "fa" ? "افزودن برداشت جایگزین جدید" : "Add new alternate take"
+            );
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "alt-cycler-btn alt-cycler-btn--del";
+            delBtn.dataset.altAction = "delete";
+            delBtn.dataset.altBlockId = blockId;
+            delBtn.textContent = "×";
+            delBtn.setAttribute(
+              "aria-label",
+              widgetLocale === "fa" ? "حذف برداشت فعلی" : "Delete current alternate take"
+            );
+
+            wrap.append(prevBtn, countSpan, nextBtn, addBtn, delBtn);
+            return wrap;
+          },
+          {
+            side: 1,
+            key: `alt:${blockId}:${activeIdx}/${total}:${widgetLocale}`,
+            stopEvent: () => true,
+          }
+        );
+        decorations.push(widget);
+      }
+
+      return false;
+    }
+    return true;
+  });
+
+  return DecorationSet.create(doc, decorations);
+}
+
+const StudioOverlaysExtension = Extension.create<{ initialMeta: StudioOverlaysMeta }>({
+  name: "studioOverlaysDecorations",
+  addOptions() {
+    return {
+      initialMeta: {
+        notes: [],
+        revisions: [],
+        highlightedCharacter: null,
+        tags: [],
+        tagCategories: [],
+        locale: "fa",
+      },
+    };
+  },
+  addProseMirrorPlugins() {
+    const initialMeta = this.options.initialMeta;
+    return [
+      new Plugin({
+        key: studioOverlaysPluginKey,
+        state: {
+          init(_config, state) {
+            return {
+              meta: initialMeta,
+              decorations: buildStudioOverlayDecorations(state.doc, initialMeta),
+            };
+          },
+          apply(tr, prev, _oldState, newState) {
+            const incoming = tr.getMeta(studioOverlaysPluginKey) as StudioOverlaysMeta | undefined;
+            const nextMeta = incoming ?? prev.meta;
+            if (incoming || tr.docChanged) {
+              return {
+                meta: nextMeta,
+                decorations: buildStudioOverlayDecorations(newState.doc, nextMeta),
+              };
+            }
+            return prev;
+          },
+        },
+        props: {
+          decorations(state) {
+            return studioOverlaysPluginKey.getState(state)?.decorations ?? DecorationSet.empty;
+          },
+        },
+      }),
+    ];
+  },
+});
+
+const RevisionStampExtension = Extension.create<{
+  getActiveRevisionId: () => string | null;
+  isSuppressed: () => boolean;
+}>({
+  name: "revisionAutoStamp",
+  addOptions() {
+    return {
+      getActiveRevisionId: () => null,
+      isSuppressed: () => false,
+    };
+  },
+  addProseMirrorPlugins() {
+    const options = this.options;
+    return [
+      new Plugin({
+        key: revisionStampPluginKey,
+        appendTransaction(transactions, _oldState, newState) {
+          if (options.isSuppressed()) return null;
+          const activeRev = options.getActiveRevisionId();
+          if (!activeRev) return null;
+          if (!transactions.some((tr) => tr.docChanged && tr.getMeta("addToHistory") !== false)) {
+            return null;
+          }
+          const active = getActiveScriptBlock(newState);
+          if (!active || active.node.attrs.revisionId === activeRev) return null;
+          const tr = newState.tr
+            .setNodeMarkup(active.pos, undefined, {
+              ...active.node.attrs,
+              revisionId: activeRev,
+            })
+            .setMeta("addToHistory", false);
+          return tr;
+        },
+      }),
+    ];
+  },
+});
+
 const FindHighlightExtension = Extension.create({
   name: "findHighlightDecorations",
   addProseMirrorPlugins() {
@@ -320,6 +647,7 @@ const CONTEXT_MENU_LABELS = {
     stage_direction: "توضیح صحنه (تئاتر)",
     transition: "انتقال",
     shot: "نما",
+    ghost_beat: "خط ضرب‌آهنگ (غیرچاپی)",
     bold: "ضخیم",
     italic: "کج",
     underline: "زیرخط",
@@ -343,6 +671,7 @@ const CONTEXT_MENU_LABELS = {
     stage_direction: "Stage Direction",
     transition: "Transition",
     shot: "Shot",
+    ghost_beat: "Beat Line (Non-Printing)",
     bold: "Bold",
     italic: "Italic",
     underline: "Underline",
@@ -367,6 +696,7 @@ const CONTEXT_ELEMENT_KINDS: readonly (keyof (typeof CONTEXT_MENU_LABELS)["fa"] 
   "stage_direction",
   "transition",
   "shot",
+  "ghost_beat",
 ];
 
 const CONTEXT_MARK_ITEMS: readonly { mark: InlineMark; key: keyof (typeof CONTEXT_MENU_LABELS)["fa"] }[] = [
@@ -469,10 +799,28 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       template,
       autoZwnjEnabled = true,
       normalizeEnabled = true,
+      zwnjLexicon,
+      typewriterScroll = false,
+      notes = [],
+      revisions = [],
+      activeRevisionId = null,
+      highlightedCharacter = null,
+      tags = [],
+      tagCategories = [],
+      tagModeActive = false,
       zoomPercent = 100,
       onBlocksChange,
       onActiveKindChange,
+      onActiveBlockChange,
       onSelectionMetaChange,
+      onRequestAddNote,
+      onStoreAlternate,
+      onCycleAlternate,
+      onRemoveAlternate,
+      onSetBlockCheat,
+      onToggleBookmark,
+      onAddTag,
+      onTagAllOccurrences,
     },
     ref
   ) {
@@ -480,16 +828,23 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
     const perBlockAutoDir = template?.per_block_auto_dir ?? true;
     const autoInlineParenthetical = template?.auto_inline_parenthetical ?? true;
 
+    const scrollerRef = useRef<HTMLDivElement | null>(null);
     const mountRef = useRef<HTMLDivElement | null>(null);
     const editorRef = useRef<Editor | null>(null);
     const modeRef = useRef<ScriptMode>(mode);
     const autoZwnjRef = useRef(autoZwnjEnabled);
     const normalizeRef = useRef(normalizeEnabled);
+    const zwnjLexiconRef = useRef<ZwnjLexiconConfig | undefined>(zwnjLexicon);
+    const typewriterRef = useRef(typewriterScroll);
+    const activeRevisionIdRef = useRef<string | null>(activeRevisionId);
     const autoInlineParenRef = useRef(autoInlineParenthetical);
+    const tagModeActiveRef = useRef(tagModeActive);
     const onBlocksChangeRef = useRef(onBlocksChange);
     const onActiveKindChangeRef = useRef(onActiveKindChange);
+    const onActiveBlockChangeRef = useRef(onActiveBlockChange);
     const onSelectionMetaChangeRef = useRef(onSelectionMetaChange);
     const lastMetaKeyRef = useRef<string>("");
+    const lastActiveBlockIdRef = useRef<string | null>(null);
     const suppressUpdateRef = useRef(false);
     const lastLoadedVersionRef = useRef(docVersion);
     const lastFindQueryRef = useRef<string>("");
@@ -502,6 +857,15 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
     const [isEmptyCanvas, setIsEmptyCanvas] = useState(
       initialBlocks.length <= 1 && (initialBlocks[0]?.text ?? "").trim().length === 0
     );
+    const [tagAllMode, setTagAllMode] = useState(false);
+    const [tagSelection, setTagSelection] = useState<{
+      blockId: string;
+      phrase: string;
+      startChar: number;
+      endChar: number;
+      top: number;
+      inlineStart: number;
+    } | null>(null);
 
     const [contextMenu, setContextMenu] = useState<{
       open: boolean;
@@ -511,6 +875,10 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       activeMarks: InlineMark[];
       activeBlockDir: BlockDirection | null;
       hasSelection: boolean;
+      blockId: string | null;
+      altCount: number;
+      hasBookmark: boolean;
+      cheatLevel: number;
     }>({
       open: false,
       top: 0,
@@ -519,6 +887,10 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       activeMarks: [],
       activeBlockDir: null,
       hasSelection: false,
+      blockId: null,
+      altCount: 1,
+      hasBookmark: false,
+      cheatLevel: 0,
     });
 
     const popoverOpenRef = useRef(false);
@@ -529,13 +901,49 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
     modeRef.current = mode;
     autoZwnjRef.current = autoZwnjEnabled;
     normalizeRef.current = normalizeEnabled;
+    zwnjLexiconRef.current = zwnjLexicon;
+    typewriterRef.current = typewriterScroll;
+    activeRevisionIdRef.current = activeRevisionId;
     autoInlineParenRef.current = autoInlineParenthetical;
+    tagModeActiveRef.current = tagModeActive;
     onBlocksChangeRef.current = onBlocksChange;
     onActiveKindChangeRef.current = onActiveKindChange;
+    onActiveBlockChangeRef.current = onActiveBlockChange;
     onSelectionMetaChangeRef.current = onSelectionMetaChange;
     popoverOpenRef.current = popoverOpen;
     popoverItemsRef.current = popoverItems;
     popoverIndexRef.current = popoverIndex;
+
+    const centerCaretForTypewriter = useCallback((ed: Editor) => {
+      if (!typewriterRef.current) return;
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      try {
+        const coords = ed.view.coordsAtPos(ed.state.selection.from);
+        const rect = scroller.getBoundingClientRect();
+        const targetY = rect.top + rect.height * 0.42;
+        const delta = coords.top - targetY;
+        if (Math.abs(delta) > 14) {
+          scroller.scrollTop += delta;
+        }
+      } catch {
+        // Ignore transient coordsAtPos failures during doc replacement
+      }
+    }, []);
+
+    const emitActiveBlock = useCallback((ed: Editor) => {
+      const cb = onActiveBlockChangeRef.current;
+      if (!cb) return;
+      const active = getActiveScriptBlock(ed.state);
+      const id =
+        active && typeof active.node.attrs.id === "string" && active.node.attrs.id
+          ? active.node.attrs.id
+          : null;
+      if (id !== lastActiveBlockIdRef.current) {
+        lastActiveBlockIdRef.current = id;
+        cb(id);
+      }
+    }, []);
 
     const emitSelectionMeta = useCallback((ed: Editor) => {
       const cb = onSelectionMetaChangeRef.current;
@@ -661,12 +1069,27 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
             getAutoZwnjEnabled: () => autoZwnjRef.current,
             getNormalizeEnabled: () => normalizeRef.current,
             getAutoInlineParenthetical: () => autoInlineParenRef.current,
+            getZwnjLexicon: () => zwnjLexiconRef.current,
           }),
           BlockDirExtension.configure({
             initialMeta: {
               scriptDir: effectiveScriptDir,
               perBlockAutoDir,
             },
+          }),
+          StudioOverlaysExtension.configure({
+            initialMeta: {
+              notes,
+              revisions,
+              highlightedCharacter,
+              tags,
+              tagCategories,
+              locale,
+            },
+          }),
+          RevisionStampExtension.configure({
+            getActiveRevisionId: () => activeRevisionIdRef.current,
+            isSuppressed: () => suppressUpdateRef.current,
           }),
           FindHighlightExtension,
           PaginatedCanvasExtension.configure({
@@ -715,7 +1138,39 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
         onSelectionUpdate({ editor: ed }) {
           const active = getActiveScriptBlock(ed.state);
           if (active) onActiveKindChangeRef.current(active.kind);
+          emitActiveBlock(ed);
           emitSelectionMeta(ed);
+          centerCaretForTypewriter(ed);
+          if (tagModeActiveRef.current && !ed.state.selection.empty && active) {
+            const { $from, $to } = ed.state.selection;
+            if ($from.sameParent($to) && $from.parent.type.name === "scriptBlock") {
+              const rawSelected = $from.parent.textBetween($from.parentOffset, $to.parentOffset, "", "");
+              const trimmed = rawSelected.trim();
+              const blockId = typeof active.node.attrs.id === "string" ? active.node.attrs.id : "";
+              if (trimmed && blockId) {
+                const leadSpaces = rawSelected.length - rawSelected.trimStart().length;
+                const prefixUtf16 = $from.parent.textBetween(0, $from.parentOffset + leadSpaces, "", "");
+                const startChar = Array.from(prefixUtf16).length;
+                const endChar = startChar + Array.from(trimmed).length;
+                try {
+                  const coords = ed.view.coordsAtPos($from.pos);
+                  const popW = 248;
+                  const top = Math.max(58, Math.min(coords.bottom + 8, window.innerHeight - 240));
+                  const rawInlineStart = dir === "rtl" ? window.innerWidth - coords.right : coords.left;
+                  const inlineStart = Math.max(12, Math.min(rawInlineStart, window.innerWidth - popW - 12));
+                  setTagSelection({ blockId, phrase: trimmed, startChar, endChar, top, inlineStart });
+                } catch {
+                  setTagSelection(null);
+                }
+              } else {
+                setTagSelection(null);
+              }
+            } else {
+              setTagSelection(null);
+            }
+          } else {
+            setTagSelection(null);
+          }
         },
         onTransaction({ editor: ed }) {
           emitSelectionMeta(ed);
@@ -724,6 +1179,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           if (suppressUpdateRef.current) return;
           const active = getActiveScriptBlock(ed.state);
           if (active) onActiveKindChangeRef.current(active.kind);
+          emitActiveBlock(ed);
           emitSelectionMeta(ed);
           const blocks = pmDocToBlocks(ed.state.doc);
           setIsEmptyCanvas(
@@ -731,12 +1187,14 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           );
           onBlocksChangeRef.current(blocks);
           void refreshSmartType(ed);
+          centerCaretForTypewriter(ed);
         },
       });
 
       editorRef.current = editor;
       const active = getActiveScriptBlock(editor.state);
       if (active) onActiveKindChangeRef.current(active.kind);
+      emitActiveBlock(editor);
       emitSelectionMeta(editor);
 
       return () => {
@@ -798,6 +1256,28 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           .setMeta("addToHistory", false)
       );
     }, [pagination, paginatedMode, locale]);
+
+    // Update Studio Overlays (revision change bars, note badges, character highlight, tags, alternates)
+    useEffect(() => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.view.dispatch(
+        editor.state.tr
+          .setMeta(studioOverlaysPluginKey, {
+            notes,
+            revisions,
+            highlightedCharacter,
+            tags,
+            tagCategories,
+            locale,
+          } satisfies StudioOverlaysMeta)
+          .setMeta("addToHistory", false)
+      );
+    }, [notes, revisions, highlightedCharacter, tags, tagCategories, locale]);
+
+    useEffect(() => {
+      if (!tagModeActive) setTagSelection(null);
+    }, [tagModeActive]);
 
     // Close context menu on click-outside or Escape
     useEffect(() => {
@@ -1089,6 +1569,22 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           Math.min(rawInlineStart, window.innerWidth - menuWidth - 8)
         );
 
+        const blockId =
+          active && typeof active.node.attrs.id === "string" ? active.node.attrs.id : null;
+        const altCount =
+          active && Array.isArray(active.node.attrs.alternates)
+            ? active.node.attrs.alternates.length
+            : 1;
+        const hasBookmark = Boolean(
+          active &&
+            typeof active.node.attrs.bookmarkLabel === "string" &&
+            active.node.attrs.bookmarkLabel.trim()
+        );
+        const cheatLevel =
+          active && typeof active.node.attrs.cheatLevel === "number"
+            ? active.node.attrs.cheatLevel
+            : 0;
+
         setContextMenu({
           open: true,
           top,
@@ -1097,9 +1593,31 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           activeMarks: getActiveMarks(editor),
           activeBlockDir: getActiveBlockDir(editor),
           hasSelection: !editor.state.selection.empty,
+          blockId,
+          altCount,
+          hasBookmark,
+          cheatLevel,
         });
       },
       [dir]
+    );
+
+    const handleMountClick = useCallback(
+      (e: ReactMouseEvent<HTMLDivElement>) => {
+        const target = e.target as HTMLElement | null;
+        const btn = target?.closest<HTMLButtonElement>("button[data-alt-action]");
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const blockId = btn.dataset.altBlockId;
+        const action = btn.dataset.altAction;
+        if (!blockId || !action) return;
+        if (action === "prev") onCycleAlternate?.(blockId, -1);
+        else if (action === "next") onCycleAlternate?.(blockId, 1);
+        else if (action === "add") onStoreAlternate?.(blockId);
+        else if (action === "delete") onRemoveAlternate?.(blockId);
+      },
+      [onCycleAlternate, onRemoveAlternate, onStoreAlternate]
     );
 
     const runContextAction = useCallback(
@@ -1200,10 +1718,16 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
 
     return (
       <div
+        ref={scrollerRef}
         className={
-          paginatedMode
-            ? "canvas-scroller canvas-scroller--paginated"
-            : "canvas-scroller canvas-scroller--focus"
+          [
+            "canvas-scroller",
+            paginatedMode ? "canvas-scroller--paginated" : "canvas-scroller--focus",
+            typewriterScroll ? "canvas-scroller--typewriter" : "",
+            highlightedCharacter ? "canvas-scroller--char-filter" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
         }
         dir={effectiveScriptDir}
         lang={effectiveScriptDir === "rtl" ? "fa" : "en"}
@@ -1241,9 +1765,65 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           <div
             ref={mountRef}
             className="script-editor-mount"
+            data-tag-mode={tagModeActive ? "true" : "false"}
             onContextMenu={handleEditorContextMenu}
+            onClick={handleMountClick}
           />
         </div>
+
+        {tagModeActive && tagSelection && tagCategories.length > 0 && (
+          <div
+            className="tag-selection-popover"
+            role="dialog"
+            aria-label={locale === "fa" ? "برچسب‌گذاری تولید" : "Production Tagging"}
+            dir={dir}
+            style={{
+              position: "fixed",
+              insetBlockStart: `${tagSelection.top}px`,
+              insetInlineStart: `${tagSelection.inlineStart}px`,
+              zIndex: 1010,
+            }}
+          >
+            <div className="tag-popover-header">
+              <span className="tag-popover-phrase">«{tagSelection.phrase.slice(0, 28)}»</span>
+              <label className="tag-popover-all-toggle">
+                <input
+                  type="checkbox"
+                  checked={tagAllMode}
+                  onChange={(e) => setTagAllMode(e.target.checked)}
+                />
+                <span>{locale === "fa" ? "همه تکرارها" : "Tag All"}</span>
+              </label>
+            </div>
+            <div className="tag-popover-grid">
+              {tagCategories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className="tag-popover-btn"
+                  data-tag-color={cat.color}
+                  onClick={() => {
+                    if (tagAllMode) {
+                      onTagAllOccurrences?.(cat.id, tagSelection.phrase);
+                    } else {
+                      onAddTag?.({
+                        block_id: tagSelection.blockId,
+                        category_id: cat.id,
+                        label: tagSelection.phrase,
+                        start_char: tagSelection.startChar,
+                        end_char: tagSelection.endChar,
+                      });
+                    }
+                    setTagSelection(null);
+                  }}
+                >
+                  <span className="tag-color-dot" data-tag-color={cat.color} aria-hidden="true" />
+                  <span>{locale === "fa" ? cat.name_fa : cat.name_en}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <SmartTypePopover
           open={popoverOpen}
@@ -1335,6 +1915,172 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
                 <span>{cm.dual_dialogue}</span>
               </button>
             </li>
+
+            {onRequestAddNote && (
+              <li role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="dropdown-item"
+                  onClick={() => {
+                    const id = contextMenu.blockId;
+                    closeContextMenu();
+                    if (id) onRequestAddNote(id);
+                  }}
+                >
+                  <span>{locale === "fa" ? "افزودن یادداشت روی این بند" : "Add Note on Block"}</span>
+                </button>
+              </li>
+            )}
+
+            {(onStoreAlternate || onToggleBookmark || onSetBlockCheat) && (
+              <li role="separator" className="context-menu-separator" />
+            )}
+
+            {onStoreAlternate && contextMenu.blockId && (
+              <>
+                <li role="none">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="dropdown-item"
+                    onClick={() => {
+                      const id = contextMenu.blockId!;
+                      closeContextMenu();
+                      onStoreAlternate(id);
+                    }}
+                  >
+                    <span>
+                      {locale === "fa"
+                        ? "ذخیره برداشت جایگزین (Alternate)"
+                        : "Store Alternate Take"}
+                    </span>
+                  </button>
+                </li>
+                {contextMenu.altCount > 1 && onCycleAlternate && (
+                  <li role="none">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="dropdown-item"
+                      onClick={() => {
+                        const id = contextMenu.blockId!;
+                        closeContextMenu();
+                        onCycleAlternate(id, 1);
+                      }}
+                    >
+                      <span>
+                        {locale === "fa" ? "برداشت جایگزین بعدی" : "Cycle Next Alternate"}
+                      </span>
+                    </button>
+                  </li>
+                )}
+                {contextMenu.altCount > 1 && onRemoveAlternate && (
+                  <li role="none">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="dropdown-item"
+                      onClick={() => {
+                        const id = contextMenu.blockId!;
+                        closeContextMenu();
+                        onRemoveAlternate(id);
+                      }}
+                    >
+                      <span>
+                        {locale === "fa" ? "حذف برداشت فعلی" : "Delete Current Take"}
+                      </span>
+                    </button>
+                  </li>
+                )}
+              </>
+            )}
+
+            {onToggleBookmark && contextMenu.blockId && (
+              <li role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="dropdown-item"
+                  onClick={() => {
+                    const id = contextMenu.blockId!;
+                    closeContextMenu();
+                    onToggleBookmark(id);
+                  }}
+                >
+                  <span>
+                    {contextMenu.hasBookmark
+                      ? locale === "fa"
+                        ? "حذف نشانک این بند"
+                        : "Remove Bookmark"
+                      : locale === "fa"
+                      ? "نشانک‌گذاری این بند"
+                      : "Bookmark Block"}
+                  </span>
+                </button>
+              </li>
+            )}
+
+            {onSetBlockCheat && contextMenu.blockId && (
+              <>
+                <li role="none">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="dropdown-item"
+                    disabled={contextMenu.cheatLevel <= -2}
+                    onClick={() => {
+                      const id = contextMenu.blockId!;
+                      closeContextMenu();
+                      onSetBlockCheat(id, -1);
+                    }}
+                  >
+                    <span>
+                      {locale === "fa"
+                        ? "فشرده‌سازی فاصله بند (Cheat -)"
+                        : "Tighten Block Spacing (-)"}
+                    </span>
+                  </button>
+                </li>
+                <li role="none">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="dropdown-item"
+                    disabled={contextMenu.cheatLevel >= 2}
+                    onClick={() => {
+                      const id = contextMenu.blockId!;
+                      closeContextMenu();
+                      onSetBlockCheat(id, 1);
+                    }}
+                  >
+                    <span>
+                      {locale === "fa"
+                        ? "گسترش فاصله بند (Cheat +)"
+                        : "Loosen Block Spacing (+)"}
+                    </span>
+                  </button>
+                </li>
+                {contextMenu.cheatLevel !== 0 && (
+                  <li role="none">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="dropdown-item"
+                      onClick={() => {
+                        const id = contextMenu.blockId!;
+                        closeContextMenu();
+                        onSetBlockCheat(id, 0);
+                      }}
+                    >
+                      <span>
+                        {locale === "fa" ? "بازنشانی فاصله بند" : "Reset Block Spacing"}
+                      </span>
+                    </button>
+                  </li>
+                )}
+              </>
+            )}
 
             <li role="separator" className="context-menu-separator" />
 

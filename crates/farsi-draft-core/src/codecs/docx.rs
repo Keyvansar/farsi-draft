@@ -450,10 +450,14 @@ fn write_borderless_table_start(
     w: &mut Writer<Cursor<Vec<u8>>>,
     bidi_visual: bool,
     table_w_twips: i64,
+    caption: &str,
 ) -> Result<(), CodecError> {
     let table_w = table_w_twips.to_string();
     xml_start(w, "w:tbl", &[])?;
     xml_start(w, "w:tblPr", &[])?;
+    if !caption.is_empty() {
+        xml_empty(w, "w:tblCaption", &[("w:val", caption)])?;
+    }
     if bidi_visual {
         xml_empty(w, "w:bidiVisual", &[])?;
     }
@@ -589,7 +593,12 @@ fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
         if block.kind == ElementKind::DualDialogue {
             let table_w = mm_to_twips(printable_w_mm);
             let col_w = (table_w / 2).to_string();
-            write_borderless_table_start(&mut w, doc_dir == ScriptDirection::Rtl, table_w)?;
+            write_borderless_table_start(
+                &mut w,
+                doc_dir == ScriptDirection::Rtl,
+                table_w,
+                "farsi-draft:dual-dialogue",
+            )?;
             xml_start(&mut w, "w:tr", &[])?;
 
             let empty_cols: (Vec<ScriptBlock>, Vec<ScriptBlock>) = (Vec::new(), Vec::new());
@@ -672,7 +681,12 @@ fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
                 let col0_w = mm_to_twips(col0_mm).to_string();
                 let col1_w = mm_to_twips((printable_w_mm - col0_mm).max(20.0)).to_string();
 
-                write_borderless_table_start(&mut w, row_dir == ScriptDirection::Rtl, table_w)?;
+                write_borderless_table_start(
+                    &mut w,
+                    row_dir == ScriptDirection::Rtl,
+                    table_w,
+                    "farsi-draft:inline-hanging",
+                )?;
                 xml_start(&mut w, "w:tr", &[])?;
 
                 // Speaker cell
@@ -922,6 +936,7 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
 
     let mut depth: usize = 0;
     let mut in_table = false;
+    let mut table_caption = String::new();
     let mut table_cols: Vec<Vec<ScriptBlock>> = Vec::new();
     let mut current_cell: Option<Vec<ScriptBlock>> = None;
 
@@ -948,7 +963,13 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                 match e.name().as_ref() {
                     b"w:tbl" => {
                         in_table = true;
+                        table_caption.clear();
                         table_cols.clear();
+                    }
+                    b"w:tblCaption" if in_table => {
+                        if let Some(val) = attr_val(&e, "w:val")? {
+                            table_caption = val;
+                        }
                     }
                     b"w:tc" if in_table => {
                         current_cell = Some(Vec::new());
@@ -969,6 +990,11 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                 }
             }
             Ok(Event::Empty(e)) => match e.name().as_ref() {
+                b"w:tblCaption" if in_table => {
+                    if let Some(val) = attr_val(&e, "w:val")? {
+                        table_caption = val;
+                    }
+                }
                 b"w:pStyle" if in_p => {
                     if let Some(val) = attr_val(&e, "w:val")? {
                         p_style = val;
@@ -1056,17 +1082,36 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                             let mut cols = std::mem::take(&mut table_cols);
                             let col1 = cols.remove(1);
                             let col0 = cols.remove(0);
-                            blocks.push(ScriptBlock {
-                                id: Uuid::new_v4().to_string(),
-                                kind: ElementKind::DualDialogue,
-                                text: String::new(),
-                                scene_number: None,
-                                synopsis: None,
-                                color_tag: None,
-                                dual_columns: Some(Box::new((col0, col1))),
-                                dir: None,
-                                spans: None,
-                            });
+                            // Distinguish InlineHangingColumn speaker+dialogue rows from DualDialogue.
+                            let looks_like_hanging = table_caption == "farsi-draft:inline-hanging"
+                                || (table_caption != "farsi-draft:dual-dialogue"
+                                    && col0.len() == 1
+                                    && col0[0].kind == ElementKind::Character
+                                    && col1.iter().all(|b| {
+                                        matches!(
+                                            b.kind,
+                                            ElementKind::Dialogue | ElementKind::Parenthetical
+                                        )
+                                    }));
+                            if looks_like_hanging {
+                                for mut b in col0 {
+                                    b.text = b.text.trim_end_matches(':').trim().to_string();
+                                    blocks.push(b);
+                                }
+                                blocks.extend(col1);
+                            } else {
+                                blocks.push(ScriptBlock {
+                                    id: Uuid::new_v4().to_string(),
+                                    kind: ElementKind::DualDialogue,
+                                    text: String::new(),
+                                    scene_number: None,
+                                    synopsis: None,
+                                    color_tag: None,
+                                    dual_columns: Some(Box::new((col0, col1))),
+                                    dir: None,
+                                    spans: None,
+                                });
+                            }
                         }
                     }
                     _ => {}

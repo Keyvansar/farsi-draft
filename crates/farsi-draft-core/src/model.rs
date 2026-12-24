@@ -216,6 +216,7 @@ pub enum ElementKind {
     StageDirection, // میزانسن / دستور صحنه (Stage Play)
     Transition,     // برش به: / تاریکی صحنه.
     Shot,           // نمای نزدیک
+    GhostBeat,      // یادداشت ساختاری غیرچاپی
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -786,6 +787,7 @@ impl TemplateDefinition {
             ElementKind::StageDirection => &self.stage_direction,
             ElementKind::Transition => &self.transition,
             ElementKind::Shot => &self.shot,
+            ElementKind::GhostBeat => &self.action,
         }
     }
 }
@@ -907,6 +909,60 @@ pub struct ScriptBlock {
     pub dir: Option<BlockDirection>,
     #[serde(default)]
     pub spans: Option<Vec<TextSpan>>,
+    #[serde(default)]
+    pub omitted: bool,
+    #[serde(default)]
+    pub revision_id: Option<String>,
+    #[serde(default)]
+    pub alternates: Option<Vec<String>>,
+    #[serde(default)]
+    pub active_alternate_index: Option<usize>,
+    #[serde(default)]
+    pub cheat_level: Option<i8>,
+    #[serde(default)]
+    pub bookmark_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagCategory {
+    pub id: String,
+    pub name_fa: String,
+    pub name_en: String,
+    pub color: String,
+    pub scope: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProductionTag {
+    pub id: String,
+    pub block_id: String,
+    pub category_id: String,
+    pub label: String,
+    pub start_char: usize,
+    pub end_char: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContinuationConfig {
+    pub more_label_fa: String,
+    pub contd_label_fa: String,
+    pub more_label_en: String,
+    pub contd_label_en: String,
+    pub auto_contd_after_action: bool,
+    pub show_scene_continued: bool,
+}
+
+impl Default for ContinuationConfig {
+    fn default() -> Self {
+        Self {
+            more_label_fa: "(ادامه دارد)".to_string(),
+            contd_label_fa: "(ادامه)".to_string(),
+            more_label_en: "(MORE)".to_string(),
+            contd_label_en: "(CONT'D)".to_string(),
+            auto_contd_after_action: true,
+            show_scene_continued: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -954,6 +1010,12 @@ pub struct ScriptDocument {
     pub template_id: String,
     #[serde(default)]
     pub custom_template: Option<TemplateDefinition>,
+    #[serde(default)]
+    pub tags: Vec<ProductionTag>,
+    #[serde(default)]
+    pub tag_categories: Option<Vec<TagCategory>>,
+    #[serde(default)]
+    pub continuation_config: Option<ContinuationConfig>,
 }
 
 fn is_rtl_strong_char(c: char) -> bool {
@@ -1055,6 +1117,12 @@ fn make_block(id: &str, kind: ElementKind, text: &str) -> ScriptBlock {
         dual_columns: None,
         dir: None,
         spans: None,
+        omitted: false,
+        revision_id: None,
+        alternates: None,
+        active_alternate_index: None,
+        cheat_level: None,
+        bookmark_label: None,
     }
 }
 

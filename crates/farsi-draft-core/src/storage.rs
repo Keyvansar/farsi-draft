@@ -58,7 +58,8 @@ impl ProjectStore {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         conn.execute_batch(
             "PRAGMA foreign_keys = ON;
-             PRAGMA journal_mode = DELETE;",
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;",
         )?;
         let has_meta: Option<String> = conn
             .query_row(
@@ -157,7 +158,8 @@ impl ProjectStore {
     fn init_schema(&self) -> Result<(), StorageError> {
         self.conn.execute_batch(
             "PRAGMA foreign_keys = ON;
-             PRAGMA journal_mode = DELETE;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
 
              CREATE TABLE IF NOT EXISTS project_meta (
                  id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -267,6 +269,19 @@ impl ProjectStore {
         Ok(out)
     }
 
+    pub fn load_snapshot_document(&self, snapshot_id: &str) -> Result<ScriptDocument, StorageError> {
+        let payload: String = self
+            .conn
+            .query_row(
+                "SELECT payload_json FROM snapshots WHERE id = ?1",
+                params![snapshot_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| StorageError::NotFound(format!("snapshot not found: {snapshot_id}")))?;
+        Ok(serde_json::from_str(&payload)?)
+    }
+
     pub fn restore_snapshot(&mut self, snapshot_id: &str) -> Result<ScriptDocument, StorageError> {
         let tx = self.conn.transaction()?;
         let payload: String = tx
@@ -360,13 +375,38 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
         ],
     )?;
 
-    tx.execute("DELETE FROM script_blocks", [])?;
+    // Incremental block upsert: update/insert rows at each position and prune only trailing rows.
+    let block_count = doc.blocks.len() as i64;
+    tx.execute(
+        "DELETE FROM script_blocks WHERE position >= ?1",
+        params![block_count],
+    )?;
     {
         let mut stmt = tx.prepare(
             "INSERT INTO script_blocks (
                  position, id, kind, text, scene_number, synopsis, color_tag, dual_json,
                  dir, spans_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(position) DO UPDATE SET
+                 id = excluded.id,
+                 kind = excluded.kind,
+                 text = excluded.text,
+                 scene_number = excluded.scene_number,
+                 synopsis = excluded.synopsis,
+                 color_tag = excluded.color_tag,
+                 dual_json = excluded.dual_json,
+                 dir = excluded.dir,
+                 spans_json = excluded.spans_json
+             WHERE
+                 script_blocks.id IS NOT excluded.id OR
+                 script_blocks.kind IS NOT excluded.kind OR
+                 script_blocks.text IS NOT excluded.text OR
+                 script_blocks.scene_number IS NOT excluded.scene_number OR
+                 script_blocks.synopsis IS NOT excluded.synopsis OR
+                 script_blocks.color_tag IS NOT excluded.color_tag OR
+                 script_blocks.dual_json IS NOT excluded.dual_json OR
+                 script_blocks.dir IS NOT excluded.dir OR
+                 script_blocks.spans_json IS NOT excluded.spans_json",
         )?;
         for (pos, block) in doc.blocks.iter().enumerate() {
             let dual_json = block

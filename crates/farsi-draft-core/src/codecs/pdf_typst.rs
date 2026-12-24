@@ -49,10 +49,14 @@ fn bundled_fonts() -> &'static [Font] {
     })
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PdfExportOptions {
     pub include_title_page: bool,
     pub include_scene_numbers: bool,
+    #[serde(default)]
+    pub include_ghost_beats: bool,
+    #[serde(default)]
+    pub batch_recipients: Vec<String>,
 }
 
 impl Default for PdfExportOptions {
@@ -60,6 +64,8 @@ impl Default for PdfExportOptions {
         Self {
             include_title_page: true,
             include_scene_numbers: true,
+            include_ghost_beats: false,
+            batch_recipients: Vec::new(),
         }
     }
 }

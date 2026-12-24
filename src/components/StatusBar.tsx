@@ -1,4 +1,9 @@
-import type { ElementKind, ScriptAnalytics, TemplateDefinition } from "../ipc/types";
+import type {
+  ElementKind,
+  RevisionSet,
+  ScriptAnalytics,
+  TemplateDefinition,
+} from "../ipc/types";
 import type { Locale } from "../i18n/messages";
 import { ELEMENT_LABELS, formatNumber, MESSAGES } from "../i18n/messages";
 
@@ -9,6 +14,9 @@ export interface StatusBarProps {
   dir: "rtl" | "ltr";
   activeElement: ElementKind;
   activeTemplate?: TemplateDefinition;
+  activeRevision?: RevisionSet | null;
+  highlightedCharacter?: string | null;
+  dailyWordGoal?: number;
   zoomPercent?: number;
   totalPages: number;
   analytics: ScriptAnalytics | null;
@@ -17,6 +25,7 @@ export interface StatusBarProps {
   onOpenAnalytics?: () => void;
   onOpenSettings?: () => void;
   onOpenShortcuts?: () => void;
+  onOpenInspectorTab?: (tab: "notes" | "cast" | "revisions" | "goals") => void;
 }
 
 export function StatusBar({
@@ -24,6 +33,9 @@ export function StatusBar({
   dir,
   activeElement,
   activeTemplate,
+  activeRevision,
+  highlightedCharacter,
+  dailyWordGoal,
   zoomPercent = 100,
   totalPages,
   analytics,
@@ -32,27 +44,33 @@ export function StatusBar({
   onOpenAnalytics,
   onOpenSettings,
   onOpenShortcuts,
+  onOpenInspectorTab,
 }: StatusBarProps) {
   const t = MESSAGES[locale];
+  const isFa = locale === "fa";
   const durationText = analytics
-    ? locale === "fa"
+    ? isFa
       ? analytics.formatted_duration_fa
       : analytics.formatted_duration_latin
-    : locale === "fa"
+    : isFa
     ? "۰۰:۰۰"
     : "00:00";
 
   const pagesText = analytics
-    ? locale === "fa"
+    ? isFa
       ? analytics.formatted_page_eighths_fa
       : `${formatNumber(totalPages, locale)} ${totalPages === 1 ? "page" : "pages"}`
     : t.pageLabel(totalPages);
 
   const templateName = activeTemplate
-    ? locale === "fa"
+    ? isFa
       ? activeTemplate.name_fa
       : activeTemplate.name_en
     : null;
+
+  const wordCount = analytics
+    ? analytics.dialogue_words + analytics.action_words
+    : 0;
 
   return (
     <footer className="status-bar" dir={dir} lang={locale}>
@@ -68,8 +86,29 @@ export function StatusBar({
             {templateName}
           </button>
         )}
+        {activeRevision && (
+          <button
+            type="button"
+            className="status-revision-badge"
+            onClick={() => onOpenInspectorTab?.("revisions")}
+            title={isFa ? "حالت بازبینی فعال" : "Active Revision Set"}
+          >
+            <span className={`revision-dot revision-dot--${activeRevision.color}`} />
+            <span>{activeRevision.name}</span>
+          </button>
+        )}
+        {highlightedCharacter && (
+          <button
+            type="button"
+            className="status-char-badge"
+            onClick={() => onOpenInspectorTab?.("cast")}
+            title={isFa ? "فیلتر خوانش نقش فعال" : "Table-Read Character Highlight"}
+          >
+            {isFa ? `نقش: ${highlightedCharacter}` : `Cast: ${highlightedCharacter}`}
+          </button>
+        )}
         <span dir="ltr" className="kbd-hint status-kbd-compact">
-          Tab · Enter · Shift+Space
+          Ctrl+K · Tab · Enter
         </span>
         {onOpenShortcuts && (
           <button
@@ -88,6 +127,18 @@ export function StatusBar({
           <span role="status" aria-live="polite" className="status-ok">
             {toastMessage}
           </span>
+        )}
+        {dailyWordGoal && dailyWordGoal > 0 && (
+          <button
+            type="button"
+            className="status-metric-btn status-kbd-compact"
+            title={isFa ? "هدف واژگان روزانه" : "Daily Word Goal"}
+            onClick={() => onOpenInspectorTab?.("goals")}
+          >
+            <span>
+              {formatNumber(wordCount, locale)}/{formatNumber(dailyWordGoal, locale)}
+            </span>
+          </button>
         )}
         <span className="status-kbd-compact">{formatNumber(zoomPercent, locale)}%</span>
         {onOpenAnalytics ? (

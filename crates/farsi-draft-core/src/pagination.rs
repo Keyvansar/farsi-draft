@@ -38,12 +38,21 @@ pub struct PaginationMap {
     pub block_locations: Vec<BlockPageSpan>,
 }
 
-fn avg_char_width_mm(font_preset: &str) -> f32 {
-    if font_preset.eq_ignore_ascii_case("parastoo") {
-        2.10
+fn base_char_width_mm_at_12pt(font_family: &str) -> f32 {
+    let lower = font_family.trim().to_ascii_lowercase();
+    if lower.contains("parastoo") || lower.contains("lotus") || lower.contains("nazanin") {
+        2.08
+    } else if lower.contains("mitra") || lower.contains("calibri") {
+        2.00
     } else {
-        2.25
+        2.22
     }
+}
+
+fn avg_char_width_mm_for_spec(font_family: &str, font_size_pt: f32) -> f32 {
+    let base = base_char_width_mm_at_12pt(font_family);
+    let scale = (font_size_pt.clamp(6.0, 48.0)) / 12.0;
+    (base * scale).max(1.1)
 }
 
 fn column_width_mm(preset: &LayoutPreset, kind: ElementKind) -> f32 {
@@ -58,6 +67,7 @@ fn column_width_mm(preset: &LayoutPreset, kind: ElementKind) -> f32 {
         ElementKind::StageDirection => preset.stage_direction.width_mm,
         ElementKind::Transition => preset.transition.width_mm,
         ElementKind::DualDialogue => (preset.printable_width_mm - 6.0) / 2.0,
+        ElementKind::GhostBeat => preset.action.width_mm,
     }
 }
 
@@ -97,18 +107,22 @@ fn wrap_lines(text: &str, max_chars_per_line: usize) -> Vec<String> {
     lines
 }
 
-fn estimate_block_lines(block: &ScriptBlock, preset: &LayoutPreset, char_w: f32) -> Vec<String> {
+fn estimate_block_lines(
+    block: &ScriptBlock,
+    preset: &LayoutPreset,
+    tpl: &crate::model::TemplateDefinition,
+) -> Vec<String> {
     if block.kind == ElementKind::DualDialogue {
         let (left_h, right_h) = if let Some(ref cols) = block.dual_columns {
             let lh: usize = cols
                 .0
                 .iter()
-                .map(|b| estimate_block_lines(b, preset, char_w).len())
+                .map(|b| estimate_block_lines(b, preset, tpl).len())
                 .sum();
             let rh: usize = cols
                 .1
                 .iter()
-                .map(|b| estimate_block_lines(b, preset, char_w).len())
+                .map(|b| estimate_block_lines(b, preset, tpl).len())
                 .sum();
             (lh, rh)
         } else {
@@ -117,6 +131,18 @@ fn estimate_block_lines(block: &ScriptBlock, preset: &LayoutPreset, char_w: f32)
         let height = left_h.max(right_h).max(1);
         return vec![String::new(); height];
     }
+    if block.kind == ElementKind::GhostBeat {
+        return Vec::new();
+    }
+    let spec = tpl.style_for_kind(block.kind);
+    let font_name = spec
+        .font_family
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&tpl.default_font_family);
+    let cheat = block.cheat_level.unwrap_or(0).clamp(-2, 2) as f32;
+    let effective_pt = spec.font_size_pt * (1.0 + cheat * 0.025);
+    let char_w = avg_char_width_mm_for_spec(font_name, effective_pt);
     let width_mm = column_width_mm(preset, block.kind);
     let max_chars = (width_mm / char_w).floor().max(8.0) as usize;
     wrap_lines(&block.text, max_chars)
@@ -142,7 +168,6 @@ fn push_item(pages: &mut Vec<PageSlice>, item: RenderedPageItem) {
 pub fn paginate_document(doc: &ScriptDocument) -> PaginationMap {
     let tpl = doc.effective_template();
     let preset = LayoutPreset::from_template(&tpl);
-    let char_w = avg_char_width_mm(&doc.font_preset);
     let lpp = preset.lines_per_page.max(6);
     let keep_min = preset.keep_with_next_min_lines.max(1);
 
@@ -154,7 +179,7 @@ pub fn paginate_document(doc: &ScriptDocument) -> PaginationMap {
     let wrapped: Vec<Vec<String>> = doc
         .blocks
         .iter()
-        .map(|b| estimate_block_lines(b, &preset, char_w))
+        .map(|b| estimate_block_lines(b, &preset, &tpl))
         .collect();
 
     let mut i = 0;

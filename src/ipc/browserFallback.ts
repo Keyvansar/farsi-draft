@@ -8,19 +8,29 @@ import {
 } from "./starters";
 import {
   applySpaceBoundaryZwnjLocal,
+  DEFAULT_APP_SETTINGS,
   generateId,
   isPersianChar,
+  sanitizeAppSettings,
   toPersianDigits,
 } from "./persianLocal";
+import { diffScriptBlocks, parseFountainText, parseMarkdownText } from "./diff";
+import {
+  clampCheatLevel,
+  resolveContinuationConfig,
+  resolveContinuationLabels,
+} from "./studioTools";
 import {
   BUILTIN_TEMPLATES,
   resolveEffectiveTemplate,
   templateToLayoutPreset,
 } from "./templates";
 import type {
+  AppSettings,
   BeatCard,
   BlockPageSpan,
   CharacterReport,
+  DiffReport,
   DocumentMetaPatch,
   ExportResultDto,
   FontCatalogEntry,
@@ -50,6 +60,7 @@ const ZWNJ = "\u200C";
 const STORAGE_DOC_KEY = "farsi-draft:doc:v1";
 const STORAGE_SNAP_KEY = "farsi-draft:snapshots:v1";
 const STORAGE_TEMPLATES_KEY = "farsi-draft:templates:v1";
+const STORAGE_SETTINGS_KEY = "farsi-draft:app-settings:v1";
 const MAX_SNAPSHOTS = 50;
 
 const BROWSER_FONT_CATALOG: FontCatalogEntry[] = [
@@ -220,9 +231,16 @@ export function getLayoutPreset(style: LayoutStyle, paperSize: PaperSize): Layou
   };
 }
 
-function estimateCharsPerLine(widthMm: number, fontPreset: string): number {
-  const avgGlyphMm = fontPreset === "parastoo" ? 2.18 : 2.02;
-  return Math.max(14, Math.floor(widthMm / avgGlyphMm));
+function estimateCharsPerLine(widthMm: number, fontFamily: string, fontSizePt = 12): number {
+  const lower = fontFamily.trim().toLowerCase();
+  const baseGlyphMm =
+    lower.includes("parastoo") || lower.includes("lotus") || lower.includes("nazanin")
+      ? 2.08
+      : lower.includes("mitra") || lower.includes("calibri")
+      ? 2.0
+      : 2.22;
+  const scaled = Math.max(1.1, baseGlyphMm * (Math.max(6, Math.min(48, fontSizePt)) / 12));
+  return Math.max(14, Math.floor(widthMm / scaled));
 }
 
 function wrapTextLines(text: string, charsPerLine: number): string[] {
@@ -258,7 +276,8 @@ export function paginateDocumentLocal(
   doc: ScriptDocument,
   allTemplates?: TemplateDefinition[]
 ): PaginationMap {
-  const preset = templateToLayoutPreset(resolveEffectiveTemplate(doc, allTemplates));
+  const effectiveTpl = resolveEffectiveTemplate(doc, allTemplates);
+  const preset = templateToLayoutPreset(effectiveTpl);
   const maxLines = preset.lines_per_page;
   const pages: PageSlice[] = [{ page_number: 1, items: [] }];
   const blockLocations: BlockPageSpan[] = [];
@@ -279,34 +298,69 @@ export function paginateDocumentLocal(
     blockLocations.push(span);
   };
 
+  const contLabels = resolveContinuationLabels(doc);
+
   for (let i = 0; i < doc.blocks.length; i += 1) {
     const block = doc.blocks[i];
+    if (block.kind === "ghost_beat") {
+      // Non-printing structural beat line: excluded from canonical page count by default
+      recordSpan({
+        block_id: block.id,
+        start_page: pages.length,
+        end_page: pages.length,
+        start_line: lineCursor,
+        line_count: 0,
+      });
+      continue;
+    }
     if (block.kind === "character") {
       lastSpeaker = stripCharacterExtension(block.text) || block.text.trim();
     }
 
     let widthMm = preset.printable_width_mm;
+    let spec = effectiveTpl.action;
     switch (block.kind) {
+      case "act_heading":
+        spec = effectiveTpl.act_heading;
+        break;
+      case "scene_heading":
+        spec = effectiveTpl.scene_heading;
+        break;
       case "character":
         widthMm = preset.character.width_mm;
+        spec = effectiveTpl.character;
         break;
       case "parenthetical":
         widthMm = preset.parenthetical.width_mm;
+        spec = effectiveTpl.parenthetical;
         break;
       case "dialogue":
         widthMm = preset.dialogue.width_mm;
+        spec = effectiveTpl.dialogue;
         break;
       case "stage_direction":
         widthMm = preset.stage_direction.width_mm;
+        spec = effectiveTpl.stage_direction;
+        break;
+      case "transition":
+        spec = effectiveTpl.transition;
+        break;
+      case "shot":
+        spec = effectiveTpl.shot;
         break;
       case "dual_dialogue":
         widthMm = Math.max(40, (preset.printable_width_mm - 6) / 2);
+        spec = effectiveTpl.dialogue;
         break;
       default:
         widthMm = preset.printable_width_mm;
+        spec = effectiveTpl.action;
     }
 
-    const cpl = estimateCharsPerLine(widthMm, doc.font_preset);
+    const fontName = spec.font_family?.trim() || effectiveTpl.default_font_family;
+    const cheat = clampCheatLevel(block.cheat_level);
+    const effectiveFontPt = spec.font_size_pt * (1 + cheat * 0.025);
+    const cpl = estimateCharsPerLine(widthMm, fontName, effectiveFontPt);
     let lineCount = 1;
     let wrapped: string[] = [block.text];
 
@@ -319,9 +373,15 @@ export function paginateDocumentLocal(
       wrapped = wrapTextLines(block.text, cpl);
       lineCount = wrapped.length;
     }
+    if (cheat < 0 && lineCount > 2) {
+      lineCount = Math.max(1, Math.floor(lineCount * (1 + cheat * 0.06)));
+    } else if (cheat > 0 && lineCount >= 2) {
+      lineCount = Math.ceil(lineCount * (1 + cheat * 0.06));
+    }
 
     const gapBefore =
       lineCursor > 0 &&
+      cheat > -2 &&
       (block.kind === "scene_heading" ||
         block.kind === "act_heading" ||
         block.kind === "character" ||
@@ -373,14 +433,16 @@ export function paginateDocumentLocal(
           addItem({
             block_id: block.id,
             kind: "parenthetical",
-            text: "(ادامه دارد)",
+            text: contLabels.more,
             line_start: lineCursor,
             line_count: 1,
             is_continuation_header: false,
             is_more_marker: true,
           });
           pushNewPage();
-          const contSpeaker = lastSpeaker ? `${lastSpeaker} (ادامه)` : "(ادامه)";
+          const contSpeaker = lastSpeaker
+            ? `${lastSpeaker} ${contLabels.contd}`
+            : contLabels.contd;
           addItem({
             block_id: block.id,
             kind: "character",
@@ -570,6 +632,7 @@ function computeAnalyticsLocal(
   let currentSpeaker = "";
 
   for (const block of doc.blocks) {
+    if (block.omitted || block.kind === "ghost_beat") continue;
     if (block.kind === "scene_heading") {
       currentScene += 1;
       totalScenes += 1;
@@ -715,6 +778,13 @@ class BrowserSession {
       script_direction: parsed.script_direction ?? "rtl",
       template_id: parsed.template_id ?? defaultTplId,
       custom_template: parsed.custom_template ?? null,
+      notes: Array.isArray(parsed.notes) ? parsed.notes : [],
+      revisions: Array.isArray(parsed.revisions) ? parsed.revisions : [],
+      active_revision_id: parsed.active_revision_id ?? null,
+      scenes_locked: Boolean(parsed.scenes_locked),
+      tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+      tag_categories: Array.isArray(parsed.tag_categories) ? parsed.tag_categories : undefined,
+      continuation_config: resolveContinuationConfig(parsed),
       title_page: {
         ...parsed.title_page,
         cast_list: parsed.title_page?.cast_list ?? null,
@@ -930,6 +1000,78 @@ class BrowserSession {
     return this.stateDto();
   }
 
+  compareSnapshot(snapshotId: string): DiffReport {
+    const target = this.snapshots.find((s) => s.id === snapshotId);
+    if (!target) throw new Error(`snapshot not found: ${snapshotId}`);
+    const snapDoc = JSON.parse(target.payload_json) as ScriptDocument;
+    return diffScriptBlocks(snapDoc.blocks ?? [], this.doc.blocks);
+  }
+
+  importWebFile(filename: string, content: string): ProjectStateDto {
+    const lower = filename.trim().toLowerCase();
+    if (lower.endsWith(".json") || lower.endsWith(".fdrst.json")) {
+      const parsed = JSON.parse(content) as ScriptDocument;
+      if (!parsed || !Array.isArray(parsed.blocks)) {
+        throw new Error("invalid Farsi Draft JSON project file");
+      }
+      this.doc = this.normalizeLoadedDoc(parsed);
+    } else if (lower.endsWith(".fountain")) {
+      const blocks = parseFountainText(content);
+      this.doc = {
+        ...createBlankDocument("screenplay", "final_draft_rtl_block"),
+        title_page: {
+          ...createBlankDocument("screenplay", "final_draft_rtl_block").title_page,
+          title: filename.replace(/\.fountain$/i, ""),
+        },
+        blocks,
+      };
+    } else if (lower.endsWith(".md") || lower.endsWith(".markdown")) {
+      const blocks = parseMarkdownText(content);
+      this.doc = {
+        ...createBlankDocument("screenplay", "final_draft_rtl_block"),
+        title_page: {
+          ...createBlankDocument("screenplay", "final_draft_rtl_block").title_page,
+          title: filename.replace(/\.(md|markdown)$/i, ""),
+        },
+        blocks,
+      };
+    } else {
+      throw new Error("unsupported browser import format (use .fdrst.json, .fountain, or .md)");
+    }
+    this.filePath = filename;
+    this.dirty = true;
+    this.persistDoc();
+    return this.stateDto();
+  }
+
+  getAppSettings(): AppSettings {
+    try {
+      const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
+      if (raw) return sanitizeAppSettings(JSON.parse(raw) as Partial<AppSettings>);
+    } catch {
+      // Ignore corrupt storage
+    }
+    return structuredClone(DEFAULT_APP_SETTINGS);
+  }
+
+  updateAppSettings(next: AppSettings): AppSettings {
+    const clean = sanitizeAppSettings(next);
+    try {
+      localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(clean));
+    } catch {
+      // Ignore storage quota errors
+    }
+    if (this.snapshots.length > clean.autosave.max_snapshots) {
+      this.snapshots = this.snapshots.slice(0, clean.autosave.max_snapshots);
+      this.persistSnapshots();
+    }
+    return clean;
+  }
+
+  resetAppSettings(): AppSettings {
+    return this.updateAppSettings(DEFAULT_APP_SETTINGS);
+  }
+
   syncBlocksAndPaginate(blocks: ScriptBlock[], meta?: DocumentMetaPatch | null): SyncResponseDto {
     this.doc.blocks = structuredClone(blocks);
     if (meta) {
@@ -941,6 +1083,21 @@ class BrowserSession {
       if (meta.watermark_text !== undefined) this.doc.watermark_text = meta.watermark_text;
       if (meta.custom_smart_type !== undefined) this.doc.custom_smart_type = meta.custom_smart_type;
       if (meta.script_direction !== undefined) this.doc.script_direction = meta.script_direction;
+      if (meta.notes !== undefined) this.doc.notes = structuredClone(meta.notes);
+      if (meta.revisions !== undefined) this.doc.revisions = structuredClone(meta.revisions);
+      if (meta.active_revision_id !== undefined) {
+        this.doc.active_revision_id = meta.active_revision_id;
+      }
+      if (meta.scenes_locked !== undefined) this.doc.scenes_locked = meta.scenes_locked;
+      if (meta.tags !== undefined) this.doc.tags = structuredClone(meta.tags);
+      if (meta.tag_categories !== undefined) {
+        this.doc.tag_categories = structuredClone(meta.tag_categories);
+      }
+      if (meta.continuation_config !== undefined) {
+        this.doc.continuation_config = meta.continuation_config
+          ? resolveContinuationConfig({ continuation_config: meta.continuation_config })
+          : null;
+      }
       if (meta.template_id !== undefined) {
         this.doc.template_id = meta.template_id;
         if (meta.custom_template === undefined) {
@@ -957,6 +1114,7 @@ class BrowserSession {
       }
     }
     this.dirty = true;
+    this.persistDoc();
     const allTemplates = this.listTemplates();
     const tpl = resolveEffectiveTemplate(this.doc, allTemplates);
     return {
@@ -1159,6 +1317,8 @@ export const browserFallback = {
   createSnapshot: async (label: string): Promise<SnapshotMeta> => getSession().createSnapshot(label),
   restoreSnapshot: async (snapshotId: string): Promise<ProjectStateDto> =>
     getSession().restoreSnapshot(snapshotId),
+  compareSnapshot: async (snapshotId: string): Promise<DiffReport> =>
+    getSession().compareSnapshot(snapshotId),
   syncBlocksAndPaginate: async (
     blocks: ScriptBlock[],
     meta?: DocumentMetaPatch | null
@@ -1170,7 +1330,7 @@ export const browserFallback = {
     limit = 10
   ): Promise<string[]> => querySmartTypeLocal(getSession().doc, category, prefix, currentSceneIdx, limit),
   applyAutoZwnj: async (textBeforeCursor: string): Promise<ZwnjSuggestion | null> =>
-    applySpaceBoundaryZwnjLocal(textBeforeCursor),
+    applySpaceBoundaryZwnjLocal(textBeforeCursor, getSession().getAppSettings().zwnj_lexicon),
   runDocumentHygiene: async (): Promise<HygieneResponseDto> => getSession().runHygiene(),
   saveBeatBoard: async (beats: BeatCard[]): Promise<ProjectStateDto> => getSession().saveBeatBoard(beats),
   linkBeatToScene: async (
@@ -1191,6 +1351,8 @@ export const browserFallback = {
   exportDocument: async (format: string, path: string): Promise<ExportResultDto> =>
     getSession().exportMock(format, path),
   importDocument: async (): Promise<ProjectStateDto> => getSession().stateDto(),
+  importWebFile: async (filename: string, content: string): Promise<ProjectStateDto> =>
+    getSession().importWebFile(filename, content),
   listSystemFonts: async (): Promise<FontCatalogEntry[]> => structuredClone(BROWSER_FONT_CATALOG),
   listTemplates: async (): Promise<TemplateDefinition[]> => getSession().listTemplates(),
   saveCustomTemplate: async (template: TemplateDefinition): Promise<TemplateDefinition[]> =>
@@ -1199,4 +1361,8 @@ export const browserFallback = {
     getSession().deleteCustomTemplate(templateId),
   updateCustomSmartType: async (entries: [string, string][]): Promise<ProjectStateDto> =>
     getSession().updateCustomSmartType(entries),
+  getAppSettings: async (): Promise<AppSettings> => getSession().getAppSettings(),
+  updateAppSettings: async (settings: AppSettings): Promise<AppSettings> =>
+    getSession().updateAppSettings(settings),
+  resetAppSettings: async (): Promise<AppSettings> => getSession().resetAppSettings(),
 };

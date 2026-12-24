@@ -4,6 +4,7 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { EditorState } from "@tiptap/pm/state";
 import { applySpaceBoundaryZwnjLocal, isPersianChar } from "../ipc/persianLocal";
+import type { ZwnjLexiconConfig } from "../ipc/types";
 
 const ZWNJ = "\u200C";
 
@@ -73,6 +74,7 @@ export interface PersianInputOptions {
   getAutoZwnjEnabled?: () => boolean;
   getNormalizeEnabled?: () => boolean;
   getAutoInlineParenthetical?: () => boolean;
+  getZwnjLexicon?: () => ZwnjLexiconConfig | undefined;
 }
 
 export const PersianInputExtension = Extension.create<PersianInputOptions>({
@@ -83,6 +85,7 @@ export const PersianInputExtension = Extension.create<PersianInputOptions>({
       getAutoZwnjEnabled: () => true,
       getNormalizeEnabled: () => true,
       getAutoInlineParenthetical: () => true,
+      getZwnjLexicon: () => undefined,
     };
   },
   addKeyboardShortcuts() {
@@ -209,7 +212,10 @@ export const PersianInputExtension = Extension.create<PersianInputOptions>({
             const afterState = view.state;
             const $cursor = afterState.selection.$from;
             const beforeCursor = $cursor.parent.textBetween(0, $cursor.parentOffset, "", "");
-            const suggestion = applySpaceBoundaryZwnjLocal(beforeCursor);
+            const suggestion = applySpaceBoundaryZwnjLocal(
+              beforeCursor,
+              options.getZwnjLexicon?.()
+            );
             if (!suggestion) return true;
 
             const parentStart = $cursor.start();

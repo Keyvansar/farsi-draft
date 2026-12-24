@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
-import { Download, Upload, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Download, FileJson, Printer, Upload, X } from "lucide-react";
 import { ipc, isTauriRuntime, pickOpenPath, pickSavePath } from "../ipc/client";
 import { resolveTextDirection } from "../ipc/persianLocal";
+import {
+  parseBatchRecipients,
+  sanitizeFilenameSegment,
+} from "../ipc/studioTools";
 import type {
   ExportFormat,
   ImportFormat,
@@ -9,7 +13,7 @@ import type {
   ScriptDocument,
   TemplateDefinition,
 } from "../ipc/types";
-import { MESSAGES, type Locale } from "../i18n/messages";
+import { formatNumber, MESSAGES, type Locale } from "../i18n/messages";
 import { StudioDialog } from "./StudioDialog";
 
 export interface ExportModalProps {
@@ -57,10 +61,16 @@ export function ExportModal({
   const [importFormat, setImportFormat] = useState<ImportFormat>("fdx");
   const [includeTitlePage, setIncludeTitlePage] = useState(true);
   const [includeSceneNumbers, setIncludeSceneNumbers] = useState(true);
+  const [includeGhostBeats, setIncludeGhostBeats] = useState(false);
+  const [watermarkMode, setWatermarkMode] = useState<"single" | "batch">("single");
   const [watermark, setWatermark] = useState(doc.watermark_text ?? "");
+  const [batchRecipientsRaw, setBatchRecipientsRaw] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ path: string; byte_len: number } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const batchRecipients = parseBatchRecipients(batchRecipientsRaw);
 
   useEffect(() => {
     if (open) {
@@ -75,13 +85,56 @@ export function ExportModal({
     setResult(null);
     setBusy(true);
     try {
+      const isBatch = exportFormat === "pdf" && watermarkMode === "batch";
+      if (isBatch && batchRecipients.length === 0) {
+        setError(
+          locale === "fa"
+            ? "حداقل یک نام گیرنده در هر خط وارد کنید."
+            : "Enter at least one recipient name (one per line)."
+        );
+        setBusy(false);
+        return;
+      }
+
+      const meta = EXPORT_FORMATS.find((f) => f.id === exportFormat)!;
+      const baseName = sanitizeFilenameSegment(doc.title_page.title || "script");
+
+      if (isBatch) {
+        let totalBytes = 0;
+        let lastPath = "";
+        for (const recipient of batchRecipients) {
+          await onSyncWatermark(recipient);
+          const safeRecipient = sanitizeFilenameSegment(recipient);
+          const fileName = `${baseName}__${safeRecipient}.${meta.ext}`;
+          const res = await ipc.exportDocument("pdf", fileName, {
+            include_title_page: includeTitlePage,
+            include_scene_numbers: includeSceneNumbers,
+            include_ghost_beats: includeGhostBeats,
+            batch_recipients: batchRecipients,
+          });
+          totalBytes += res.byte_len;
+          lastPath = res.path;
+        }
+        setResult({
+          path:
+            locale === "fa"
+              ? `${formatNumber(batchRecipients.length, locale)} نسخه مجزا (${lastPath})`
+              : `${batchRecipients.length} watermarked copies (${lastPath})`,
+          byte_len: totalBytes,
+        });
+        onNotify(
+          locale === "fa"
+            ? `${formatNumber(batchRecipients.length, locale)} نسخه با واترمارک اختصاصی آماده شد.`
+            : `Generated ${batchRecipients.length} recipient-watermarked copies.`
+        );
+        return;
+      }
+
       const normalizedWatermark = watermark.trim().length > 0 ? watermark.trim() : null;
       if (exportFormat === "pdf" && normalizedWatermark !== (doc.watermark_text ?? null)) {
         await onSyncWatermark(normalizedWatermark);
       }
 
-      const meta = EXPORT_FORMATS.find((f) => f.id === exportFormat)!;
-      const baseName = (doc.title_page.title || "script").replace(/[<>:"/\\|?*]+/g, "_").trim() || "script";
       const defaultFile = `${baseName}.${meta.ext}`;
 
       let targetPath: string | null = defaultFile;
@@ -100,6 +153,7 @@ export function ExportModal({
           ? {
               include_title_page: includeTitlePage,
               include_scene_numbers: includeSceneNumbers,
+              include_ghost_beats: includeGhostBeats,
             }
           : null;
 
@@ -113,11 +167,55 @@ export function ExportModal({
     }
   };
 
+  const handleDownloadProjectJson = () => {
+    const baseName =
+      (doc.title_page.title || "script").replace(/[<>:"/\\|?*]+/g, "_").trim() || "script";
+    const json = JSON.stringify(doc, null, 2);
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${baseName}.fdrst.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    const byteLen = new TextEncoder().encode(json).byteLength;
+    setResult({ path: `${baseName}.fdrst.json`, byte_len: byteLen });
+    onNotify(t.exportSuccess(byteLen));
+  };
+
+  const handleBrowserPrint = () => {
+    onClose();
+    window.setTimeout(() => {
+      window.print();
+    }, 120);
+  };
+
+  const handleWebFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const content = await file.text();
+      const state = await ipc.importWebFile(file.name, content);
+      onImportState(state);
+      onNotify(t.importSuccess);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleImport = async () => {
     setError(null);
     setResult(null);
     if (!isTauriRuntime()) {
-      setError(t.importBrowserNote);
+      fileInputRef.current?.click();
       return;
     }
 
@@ -277,20 +375,81 @@ export function ExportModal({
                     />
                     <span>{t.includeSceneNumbers}</span>
                   </label>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={includeGhostBeats}
+                      onChange={(e) => setIncludeGhostBeats(e.target.checked)}
+                    />
+                    <span>
+                      {locale === "fa"
+                        ? "شامل خطوط ضرب‌آهنگ (نسخه تمرین)"
+                        : "Include Non-Printing Beat Lines (Rehearsal Copy)"}
+                    </span>
+                  </label>
                 </div>
 
-                <label className="form-field" htmlFor="export-watermark">
-                  <span className="form-label">{t.watermarkLabel}</span>
-                  <input
-                    id="export-watermark"
-                    type="text"
-                    dir={resolveTextDirection(watermark, dir)}
-                    className="form-input"
-                    value={watermark}
-                    placeholder={t.watermarkPlaceholder}
-                    onChange={(e) => setWatermark(e.target.value)}
-                  />
-                </label>
+                <div className="watermark-mode-row">
+                  <span className="form-label">
+                    {locale === "fa" ? "حالت واترمارک:" : "Watermark Mode:"}
+                  </span>
+                  <div className="segmented-control" role="radiogroup" aria-label={t.watermarkLabel}>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={watermarkMode === "single"}
+                      className="segmented-btn"
+                      onClick={() => setWatermarkMode("single")}
+                    >
+                      {locale === "fa" ? "تک‌نسخه" : "Single"}
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={watermarkMode === "batch"}
+                      className="segmented-btn"
+                      onClick={() => setWatermarkMode("batch")}
+                    >
+                      {locale === "fa" ? "گروهی (چند گیرنده)" : "Batch Recipients"}
+                    </button>
+                  </div>
+                </div>
+
+                {watermarkMode === "single" ? (
+                  <label className="form-field" htmlFor="export-watermark">
+                    <span className="form-label">{t.watermarkLabel}</span>
+                    <input
+                      id="export-watermark"
+                      type="text"
+                      dir={resolveTextDirection(watermark, dir)}
+                      className="form-input"
+                      value={watermark}
+                      placeholder={t.watermarkPlaceholder}
+                      onChange={(e) => setWatermark(e.target.value)}
+                    />
+                  </label>
+                ) : (
+                  <label className="form-field" htmlFor="export-batch-recipients">
+                    <span className="form-label">
+                      {locale === "fa"
+                        ? `فهرست گیرندگان (هر خط یک نام · ${formatNumber(batchRecipients.length, locale)} نسخه)`
+                        : `Recipients (one per line · ${batchRecipients.length} copies)`}
+                    </span>
+                    <textarea
+                      id="export-batch-recipients"
+                      rows={4}
+                      dir={resolveTextDirection(batchRecipientsRaw, dir)}
+                      className="form-input"
+                      value={batchRecipientsRaw}
+                      placeholder={
+                        locale === "fa"
+                          ? "نسخه کارگردان — محرمانه\nنسخه تهیه‌کننده\nنسخه طراح صحنه"
+                          : "Director Copy — Confidential\nProducer Copy\nStage Manager"
+                      }
+                      onChange={(e) => setBatchRecipientsRaw(e.target.value)}
+                    />
+                  </label>
+                )}
               </fieldset>
             )}
 
@@ -305,11 +464,49 @@ export function ExportModal({
                 </span>
               )}
             </div>
+
+            <div className="export-web-actions">
+              <button
+                type="button"
+                className="modal-btn modal-btn--compact"
+                onClick={handleDownloadProjectJson}
+              >
+                <FileJson size={14} aria-hidden="true" />
+                <span>
+                  {locale === "fa"
+                    ? "ذخیره نسخه پروژه (.fdrst.json)"
+                    : "Save Project JSON (.fdrst.json)"}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="modal-btn modal-btn--compact"
+                onClick={handleBrowserPrint}
+              >
+                <Printer size={14} aria-hidden="true" />
+                <span>
+                  {locale === "fa" ? "چاپ / PDF مرورگر" : "Print / Browser PDF"}
+                </span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="export-panel">
             <p className="view-subtitle">{t.importWarning}</p>
-            {!isTauriRuntime() && <p className="analytics-note">{t.importBrowserNote}</p>}
+            {!isTauriRuntime() && (
+              <p className="analytics-note">
+                {locale === "fa"
+                  ? "در نسخه وب می‌توانید پرونده‌های ‎.fdrst.json، ‎.fountain و ‎.md را مستقیماً از رایانه بارگذاری کنید."
+                  : "In web mode, you can directly import .fdrst.json, .fountain, and .md files from your computer."}
+              </p>
+            )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,.fdrst.json,.fountain,.md,.txt"
+              className="sr-only"
+              onChange={(e) => void handleWebFileSelected(e)}
+            />
             <fieldset className="form-fieldset">
               <legend className="form-legend">{t.importFormatLabel}</legend>
               <div className="format-grid" role="radiogroup" aria-label={t.importFormatLabel}>

@@ -15,6 +15,7 @@ use farsi_draft_core::codecs::fdx::{export_fdx, import_fdx};
 use farsi_draft_core::codecs::fountain::{export_fountain, import_fountain};
 use farsi_draft_core::codecs::markdown::{export_markdown, import_markdown};
 use farsi_draft_core::codecs::pdf_typst::{export_pdf_with_options, PdfExportOptions};
+use farsi_draft_core::diff::{diff_blocks, DiffReport};
 use farsi_draft_core::fonts::{list_available_fonts, FontCatalogEntry};
 use farsi_draft_core::model::{
     blank_document, default_template_id_for_layout, new_id, starter_screenplay, starter_stage_play,
@@ -25,6 +26,7 @@ use farsi_draft_core::pagination::{paginate_document, PaginationMap};
 use farsi_draft_core::persian::{
     apply_space_boundary_zwnj, clean_document_hygiene, HygieneReport, ZwnjSuggestion,
 };
+use farsi_draft_core::settings::AppSettings;
 use farsi_draft_core::smart_type::{SmartTypeCategory, SmartTypeIndex};
 use farsi_draft_core::storage::{ProjectStore, SnapshotMeta};
 
@@ -36,6 +38,8 @@ pub struct ProjectSession {
     pub document: ScriptDocument,
     pub store: ProjectStore,
     pub templates: TemplateStore,
+    pub settings: AppSettings,
+    pub settings_path: Option<PathBuf>,
     pub file_path: Option<PathBuf>,
     pub smart_type: SmartTypeIndex,
     pub pagination: PaginationMap,
@@ -142,14 +146,24 @@ impl ProjectSession {
     }
 
     pub fn with_template_store(templates: TemplateStore) -> Self {
+        Self::with_stores(templates, None)
+    }
+
+    pub fn with_stores(templates: TemplateStore, settings_path: Option<PathBuf>) -> Self {
         let document = starter_screenplay();
         let store = ProjectStore::open_in_memory().expect("in-memory SQLite store must initialize");
+        let settings = settings_path
+            .as_deref()
+            .map(AppSettings::load_or_default)
+            .unwrap_or_default();
         let smart_type = SmartTypeIndex::from_document(&document);
         let pagination = paginate_document(&document);
         Self {
             document,
             store,
             templates,
+            settings,
+            settings_path,
             file_path: None,
             smart_type,
             pagination,
@@ -650,6 +664,31 @@ impl ProjectSession {
         self.refresh_derived();
         self.state_dto()
     }
+
+    pub fn compare_snapshot(&self, snapshot_id: &str) -> Result<DiffReport, String> {
+        let snap_doc = self
+            .store
+            .load_snapshot_document(snapshot_id)
+            .map_err(|e| e.to_string())?;
+        Ok(diff_blocks(&snap_doc.blocks, &self.document.blocks))
+    }
+
+    pub fn get_app_settings(&self) -> AppSettings {
+        self.settings.clone()
+    }
+
+    pub fn update_app_settings(&mut self, next: AppSettings) -> Result<AppSettings, String> {
+        let clean = next.sanitized();
+        if let Some(ref path) = self.settings_path {
+            clean.save_atomic(path)?;
+        }
+        self.settings = clean.clone();
+        Ok(clean)
+    }
+
+    pub fn reset_app_settings(&mut self) -> Result<AppSettings, String> {
+        self.update_app_settings(AppSettings::default())
+    }
 }
 
 impl Default for ProjectSession {
@@ -854,6 +893,32 @@ pub fn delete_custom_template(
     template_id: String,
 ) -> Result<Vec<TemplateDefinition>, String> {
     lock_session(&state)?.delete_custom_template(&template_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn compare_snapshot(
+    state: State<'_, Mutex<ProjectSession>>,
+    snapshot_id: String,
+) -> Result<DiffReport, String> {
+    lock_session(&state)?.compare_snapshot(&snapshot_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn get_app_settings(state: State<'_, Mutex<ProjectSession>>) -> Result<AppSettings, String> {
+    Ok(lock_session(&state)?.get_app_settings())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn update_app_settings(
+    state: State<'_, Mutex<ProjectSession>>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    lock_session(&state)?.update_app_settings(settings)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn reset_app_settings(state: State<'_, Mutex<ProjectSession>>) -> Result<AppSettings, String> {
+    lock_session(&state)?.reset_app_settings()
 }
 
 #[tauri::command(rename_all = "snake_case")]

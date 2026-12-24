@@ -34,7 +34,8 @@ export type ElementKind =
   | "dual_dialogue"
   | "stage_direction"
   | "transition"
-  | "shot";
+  | "shot"
+  | "ghost_beat";
 
 export type TextAlign = "start" | "center" | "end" | "justify";
 
@@ -140,6 +141,65 @@ export interface ScriptBlock {
   dual_columns: [ScriptBlock[], ScriptBlock[]] | null;
   dir?: BlockDirection | null;
   spans?: TextSpan[] | null;
+  omitted?: boolean;
+  revision_id?: string | null;
+  alternates?: string[] | null;
+  active_alternate_index?: number | null;
+  cheat_level?: number | null;
+  bookmark_label?: string | null;
+}
+
+export type TagColorId =
+  | "amber"
+  | "cobalt"
+  | "crimson"
+  | "emerald"
+  | "violet"
+  | "slate"
+  | "teal";
+
+export interface TagCategory {
+  id: string;
+  name_fa: string;
+  name_en: string;
+  color: TagColorId;
+  scope: "both" | "stage_play" | "screenplay";
+}
+
+export interface ProductionTag {
+  id: string;
+  block_id: string;
+  category_id: string;
+  label: string;
+  start_char: number;
+  end_char: number;
+}
+
+export interface ContinuationConfig {
+  more_label_fa: string;
+  contd_label_fa: string;
+  more_label_en: string;
+  contd_label_en: string;
+  auto_contd_after_action: boolean;
+  show_scene_continued: boolean;
+}
+
+export interface ScriptNote {
+  id: string;
+  block_id: string;
+  body: string;
+  color: "brass" | "crimson" | "slate" | "sage";
+  resolved: boolean;
+  created_at_utc: string;
+}
+
+export type RevisionColorId = "blue" | "pink" | "yellow" | "green" | "goldenrod" | "buff";
+
+export interface RevisionSet {
+  id: string;
+  name: string;
+  color: RevisionColorId;
+  date_label: string;
 }
 
 export interface BeatCard {
@@ -179,6 +239,13 @@ export interface ScriptDocument {
   script_direction?: ScriptDirection;
   template_id?: string;
   custom_template?: TemplateDefinition | null;
+  notes?: ScriptNote[];
+  revisions?: RevisionSet[];
+  active_revision_id?: string | null;
+  scenes_locked?: boolean;
+  tags?: ProductionTag[];
+  tag_categories?: TagCategory[];
+  continuation_config?: ContinuationConfig | null;
 }
 
 export interface RenderedPageItem {
@@ -269,6 +336,8 @@ export interface SnapshotMeta {
 export interface PdfExportOptions {
   include_title_page: boolean;
   include_scene_numbers: boolean;
+  include_ghost_beats?: boolean;
+  batch_recipients?: string[];
 }
 
 export type SmartTypeCategory =
@@ -298,6 +367,13 @@ export interface DocumentMetaPatch {
   script_direction?: ScriptDirection;
   template_id?: string;
   custom_template?: TemplateDefinition | null;
+  notes?: ScriptNote[];
+  revisions?: RevisionSet[];
+  active_revision_id?: string | null;
+  scenes_locked?: boolean;
+  tags?: ProductionTag[];
+  tag_categories?: TagCategory[];
+  continuation_config?: ContinuationConfig | null;
 }
 
 export interface SyncResponseDto {
@@ -318,6 +394,148 @@ export interface HygieneResponseDto {
 export interface ExportResultDto {
   path: string;
   byte_len: number;
+}
+
+export type DiffStatus = "unchanged" | "added" | "removed" | "modified";
+
+export interface DiffEntry {
+  status: DiffStatus;
+  kind: ElementKind;
+  old_text: string | null;
+  new_text: string | null;
+  block_id: string | null;
+}
+
+export interface DiffReport {
+  entries: DiffEntry[];
+  added_count: number;
+  removed_count: number;
+  modified_count: number;
+  unchanged_count: number;
+}
+
+export interface ZwnjLexiconConfig {
+  deny_words: string[];
+  custom_joins: string[];
+}
+
+export interface AutosavePolicy {
+  enabled: boolean;
+  debounce_ms: number;
+  auto_snapshot_interval_min: number;
+  max_snapshots: number;
+}
+
+export type ShortcutActionId =
+  | "commandPalette"
+  | "findReplace"
+  | "toggleInspector"
+  | "addNote"
+  | "toggleTypewriter"
+  | "runHygiene"
+  | "openSettings"
+  | "quickPdf"
+  | "storeAlternate"
+  | "toggleBookmark"
+  | "toggleSplitPane"
+  | "toggleStoryMap"
+  | "openFormatAssistant";
+
+export type SplitPaneMode = "none" | "beat_board" | "index_cards";
+
+export interface AppSettings {
+  schema_version: number;
+  locale: "fa" | "en";
+  theme: "light" | "dark";
+  zoom_percent: number;
+  show_zwnj_dots: boolean;
+  auto_zwnj_enabled: boolean;
+  normalize_enabled: boolean;
+  typewriter_scroll: boolean;
+  daily_word_goal: number;
+  default_sprint_minutes: number;
+  story_map_open: boolean;
+  split_pane_mode: SplitPaneMode;
+  split_ratio: number;
+  zwnj_lexicon: ZwnjLexiconConfig;
+  autosave: AutosavePolicy;
+  keybindings: Record<ShortcutActionId, string>;
+}
+
+export type FormatIssueSeverity = "warning" | "info";
+
+export interface FormatIssue {
+  id: string;
+  code:
+    | "orphan_character"
+    | "empty_scene_heading"
+    | "persian_hygiene"
+    | "unclosed_parenthetical"
+    | "character_spelling_drift"
+    | "dense_action_block";
+  severity: FormatIssueSeverity;
+  block_id: string;
+  scene_label: string;
+  title_fa: string;
+  title_en: string;
+  detail_fa: string;
+  detail_en: string;
+  auto_fixable: boolean;
+  suggested_text?: string;
+}
+
+export interface FormatLintReport {
+  issues: FormatIssue[];
+  warning_count: number;
+  info_count: number;
+  auto_fixable_count: number;
+}
+
+export interface DialogueTunerCue {
+  block_id: string;
+  character_block_id: string;
+  scene_heading: string;
+  scene_number: string | null;
+  page_number: number;
+  parenthetical: string | null;
+  text: string;
+  word_count: number;
+}
+
+export interface StoryMapSegment {
+  scene_block_id: string;
+  scene_index: number;
+  scene_number: string | null;
+  heading: string;
+  act_title: string | null;
+  starts_new_act: boolean;
+  start_page: number;
+  end_page: number;
+  line_count: number;
+  eighths: number;
+  color_tag: string | null;
+  omitted: boolean;
+}
+
+export interface BreakdownItemSummary {
+  label: string;
+  category_id: string;
+  count: number;
+  scenes: string[];
+}
+
+export interface BreakdownSceneSummary {
+  scene_block_id: string;
+  scene_number: string | null;
+  scene_heading: string;
+  tags: ProductionTag[];
+}
+
+export interface BreakdownReport {
+  categories: TagCategory[];
+  total_tags: number;
+  by_scene: BreakdownSceneSummary[];
+  by_category: Record<string, BreakdownItemSummary[]>;
 }
 
 export type ExportFormat = "pdf" | "fdx" | "docx" | "fountain" | "md";

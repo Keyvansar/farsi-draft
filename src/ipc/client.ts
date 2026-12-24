@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
+  AppSettings,
   BeatCard,
+  DiffReport,
   DocumentMetaPatch,
   ExportFormat,
   ExportResultDto,
@@ -116,6 +118,12 @@ export const ipc = {
     return isTauriRuntime()
       ? invoke<ProjectStateDto>("restore_snapshot", { snapshot_id: snapshotId })
       : getFallback().then((fb) => fb.restoreSnapshot(snapshotId));
+  },
+
+  compareSnapshot(snapshotId: string): Promise<DiffReport> {
+    return isTauriRuntime()
+      ? invoke<DiffReport>("compare_snapshot", { snapshot_id: snapshotId })
+      : getFallback().then((fb) => fb.compareSnapshot(snapshotId));
   },
 
   syncBlocksAndPaginate(
@@ -242,5 +250,27 @@ export const ipc = {
     return isTauriRuntime()
       ? invoke<ProjectStateDto>("update_custom_smart_type", { entries })
       : getFallback().then((fb) => fb.updateCustomSmartType(entries));
+  },
+
+  getAppSettings(): Promise<AppSettings> {
+    return isTauriRuntime()
+      ? invoke<AppSettings>("get_app_settings")
+      : getFallback().then((fb) => fb.getAppSettings());
+  },
+
+  updateAppSettings(settings: AppSettings): Promise<AppSettings> {
+    return isTauriRuntime()
+      ? invoke<AppSettings>("update_app_settings", { settings })
+      : getFallback().then((fb) => fb.updateAppSettings(settings));
+  },
+
+  resetAppSettings(): Promise<AppSettings> {
+    return isTauriRuntime()
+      ? invoke<AppSettings>("reset_app_settings")
+      : getFallback().then((fb) => fb.resetAppSettings());
+  },
+
+  importWebFile(filename: string, content: string): Promise<ProjectStateDto> {
+    return getFallback().then((fb) => fb.importWebFile(filename, content));
   },
 };

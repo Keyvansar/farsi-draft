@@ -3,10 +3,12 @@
 
 pub mod analytics;
 pub mod codecs;
+pub mod diff;
 pub mod fonts;
 pub mod model;
 pub mod pagination;
 pub mod persian;
+pub mod settings;
 pub mod smart_type;
 pub mod storage;
 

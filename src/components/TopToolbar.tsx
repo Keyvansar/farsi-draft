@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import {
   BarChart3,
   Bold,
+  Columns2,
+  Command,
   Download,
   FilePlus2,
   FileText,
@@ -9,12 +11,15 @@ import {
   Highlighter,
   History,
   Italic,
+  Map as MapIcon,
   MessageSquareText,
+  NotebookPen,
   PanelLeft,
   PanelRight,
   Pilcrow,
   Save,
   Sparkles,
+  Tag,
   Underline,
 } from "lucide-react";
 import type {
@@ -23,6 +28,7 @@ import type {
   PaperSize,
   ProjectTemplate,
   ScriptMode,
+  SplitPaneMode,
   TemplateDefinition,
 } from "../ipc/types";
 import type { Locale, ThemeMode, ViewMode } from "../i18n/messages";
@@ -38,6 +44,7 @@ const SELECTABLE_ELEMENTS: readonly ElementKind[] = [
   "stage_direction",
   "transition",
   "shot",
+  "ghost_beat",
 ];
 
 export interface TopToolbarProps {
@@ -53,9 +60,18 @@ export interface TopToolbarProps {
   activeMarks: InlineMark[];
   showZwnjDots: boolean;
   navigatorOpen: boolean;
+  inspectorOpen?: boolean;
+  storyMapOpen?: boolean;
+  splitPaneMode?: SplitPaneMode;
+  tagModeActive?: boolean;
   analyticsOpen: boolean;
   navToggleRef?: React.RefObject<HTMLButtonElement | null>;
   onToggleNavigator: () => void;
+  onToggleInspector?: () => void;
+  onToggleStoryMap?: () => void;
+  onCycleSplitPane?: () => void;
+  onToggleTagMode?: () => void;
+  onOpenCommandPalette?: () => void;
   onNewProject: (template: ProjectTemplate, templateId?: string | null) => void;
   onOpenProject: () => void;
   onSaveProject: () => void;
@@ -408,6 +424,86 @@ export function TopToolbar(props: TopToolbarProps) {
             {locale === "fa" ? "آمار" : "Analytics"}
           </span>
         </button>
+
+        {props.onToggleStoryMap && (
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
+            aria-pressed={Boolean(props.storyMapOpen)}
+            aria-label={locale === "fa" ? "نوار نقشه داستان" : "Story Map"}
+            title={
+              locale === "fa"
+                ? "نوار نقشه داستان (Ctrl+Shift+Y)"
+                : "Story Map Pacing Strip (Ctrl+Shift+Y)"
+            }
+            onClick={props.onToggleStoryMap}
+          >
+            <MapIcon size={14} aria-hidden="true" />
+          </button>
+        )}
+
+        {props.onCycleSplitPane && (
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
+            aria-pressed={Boolean(props.splitPaneMode && props.splitPaneMode !== "none")}
+            aria-label={locale === "fa" ? "نمای دوپنجره‌ای" : "Split-Screen View"}
+            title={
+              locale === "fa"
+                ? "نمای دوپنجره‌ای (Ctrl+Alt+S)"
+                : "Split-Screen View (Ctrl+Alt+S)"
+            }
+            onClick={props.onCycleSplitPane}
+          >
+            <Columns2 size={14} aria-hidden="true" />
+          </button>
+        )}
+
+        {props.onToggleTagMode && (
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
+            aria-pressed={Boolean(props.tagModeActive)}
+            aria-label={locale === "fa" ? "حالت برچسب‌گذاری تولید" : "Production Tag Mode"}
+            title={
+              locale === "fa"
+                ? "حالت برچسب‌گذاری تفکیک تولید (نور، صدا، آکسسوار)"
+                : "Production Tag Mode"
+            }
+            onClick={props.onToggleTagMode}
+          >
+            <Tag size={14} aria-hidden="true" />
+          </button>
+        )}
+
+        {props.onOpenCommandPalette && (
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
+            aria-label={locale === "fa" ? "پالت دستورها" : "Command Palette"}
+            title={locale === "fa" ? "پالت دستورها (Ctrl+K)" : "Command Palette (Ctrl+K)"}
+            onClick={props.onOpenCommandPalette}
+          >
+            <Command size={14} aria-hidden="true" />
+          </button>
+        )}
+
+        {props.onToggleInspector && (
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
+            aria-pressed={Boolean(props.inspectorOpen)}
+            aria-label={locale === "fa" ? "بازرس استودیو" : "Studio Inspector"}
+            title={
+              locale === "fa"
+                ? "بازرس یادداشت، شخصیت و بازبینی (Ctrl+Shift+I)"
+                : "Studio Inspector (Ctrl+Shift+I)"
+            }
+            onClick={props.onToggleInspector}
+          >
+            <NotebookPen size={14} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </header>
   );

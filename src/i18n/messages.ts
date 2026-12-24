@@ -59,6 +59,7 @@ export const ELEMENT_LABELS: Record<Locale, Record<ElementKind, string>> = {
     stage_direction: "میزانسن",
     transition: "گذار",
     shot: "نما",
+    ghost_beat: "یادداشت ساختاری (غیرچاپی)",
   },
   en: {
     act_heading: "Act Heading",
@@ -71,6 +72,7 @@ export const ELEMENT_LABELS: Record<Locale, Record<ElementKind, string>> = {
     stage_direction: "Stage Direction",
     transition: "Transition",
     shot: "Shot",
+    ghost_beat: "Beat Line (Non-Printing)",
   },
 };
 

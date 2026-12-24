@@ -8,6 +8,7 @@ import type {
   ProjectTemplate,
   ScriptDirection,
   ScriptMode,
+  SplitPaneMode,
   TemplateDefinition,
 } from "../ipc/types";
 import {
@@ -20,7 +21,14 @@ import {
   type ViewMode,
 } from "../i18n/messages";
 
-export type SettingsTabKey = "styles" | "page" | "templates" | "writing";
+export type SettingsTabKey =
+  | "styles"
+  | "page"
+  | "templates"
+  | "writing"
+  | "shortcuts"
+  | "autosave"
+  | "web";
 
 export interface TopMenuBarProps {
   templates: TemplateDefinition[];
@@ -35,6 +43,12 @@ export interface TopMenuBarProps {
   locale: Locale;
   dir: "rtl" | "ltr";
   navigatorOpen: boolean;
+  inspectorOpen?: boolean;
+  storyMapOpen?: boolean;
+  splitPaneMode?: SplitPaneMode;
+  tagModeActive?: boolean;
+  typewriterScroll?: boolean;
+  scenesLocked?: boolean;
   activeElement?: ElementKind;
   onNewFromTemplate: (template: ProjectTemplate) => void;
   onOpen: () => void;
@@ -49,6 +63,20 @@ export interface TopMenuBarProps {
   onRunHygiene: () => void;
   onChangeView: (view: ViewMode) => void;
   onToggleNavigator: () => void;
+  onToggleInspector?: () => void;
+  onToggleStoryMap?: () => void;
+  onSetSplitPaneMode?: (mode: SplitPaneMode) => void;
+  onToggleTagMode?: () => void;
+  onOpenBreakdownReport?: () => void;
+  onOpenFormatAssistant?: () => void;
+  onOpenDialogueTuner?: () => void;
+  onStoreAlternate?: () => void;
+  onToggleBookmark?: () => void;
+  onSetBlockCheat?: (deltaOrReset: -1 | 0 | 1) => void;
+  onToggleTypewriterScroll?: () => void;
+  onOpenCommandPalette?: () => void;
+  onToggleSceneLock?: () => void;
+  onToggleOmitActiveScene?: () => void;
   onToggleZwnjDots: () => void;
   onZoomChange: (zoom: number) => void;
   onToggleTheme: () => void;
@@ -302,6 +330,85 @@ export function TopMenuBar(props: TopMenuBarProps) {
             checked: props.navigatorOpen,
             onSelect: props.onToggleNavigator,
           },
+          ...(props.onToggleInspector
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "toggle-inspector",
+                  label: locale === "fa" ? "بازرس استودیو" : "Studio Inspector",
+                  shortcut: "Ctrl+Shift+I",
+                  checked: Boolean(props.inspectorOpen),
+                  onSelect: props.onToggleInspector,
+                },
+              ]
+            : []),
+          ...(props.onToggleStoryMap
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "toggle-story-map",
+                  label: locale === "fa" ? "نوار نقشه داستان" : "Story Map Bar",
+                  shortcut: "Ctrl+Shift+Y",
+                  checked: Boolean(props.storyMapOpen),
+                  onSelect: props.onToggleStoryMap,
+                },
+              ]
+            : []),
+          ...(props.onSetSplitPaneMode
+            ? [
+                { kind: "separator" as const, id: "sep-view-split" },
+                {
+                  kind: "item" as const,
+                  id: "split-none",
+                  label: locale === "fa" ? "نمای دوپنجره‌ای: خاموش" : "Split View: Off",
+                  checked: !props.splitPaneMode || props.splitPaneMode === "none",
+                  onSelect: () => props.onSetSplitPaneMode?.("none"),
+                },
+                {
+                  kind: "item" as const,
+                  id: "split-beat-board",
+                  label:
+                    locale === "fa"
+                      ? "دوپنجره‌ای: متن + تخته ضرباهنگ"
+                      : "Split View: Script + Beat Board",
+                  shortcut: "Ctrl+Alt+S",
+                  checked: props.splitPaneMode === "beat_board",
+                  onSelect: () => props.onSetSplitPaneMode?.("beat_board"),
+                },
+                {
+                  kind: "item" as const,
+                  id: "split-index-cards",
+                  label:
+                    locale === "fa"
+                      ? "دوپنجره‌ای: متن + کارت‌های صحنه"
+                      : "Split View: Script + Index Cards",
+                  checked: props.splitPaneMode === "index_cards",
+                  onSelect: () => props.onSetSplitPaneMode?.("index_cards"),
+                },
+              ]
+            : []),
+          ...(props.onToggleTypewriterScroll
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "toggle-typewriter",
+                  label: locale === "fa" ? "اسکرول تایپ‌رایتر" : "Typewriter Scroll",
+                  checked: Boolean(props.typewriterScroll),
+                  onSelect: props.onToggleTypewriterScroll,
+                },
+              ]
+            : []),
+          ...(props.onOpenCommandPalette
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "open-palette",
+                  label: locale === "fa" ? "پالت دستورها" : "Command Palette",
+                  shortcut: "Ctrl+K",
+                  onSelect: props.onOpenCommandPalette,
+                },
+              ]
+            : []),
           {
             kind: "item",
             id: "toggle-zwnj",
@@ -413,6 +520,15 @@ export function TopMenuBar(props: TopMenuBarProps) {
             label: t.insertShot,
             onSelect: () => props.onInsertBlock("shot"),
           },
+          {
+            kind: "item",
+            id: "ins-ghost-beat",
+            label:
+              locale === "fa"
+                ? "خط ضرباهنگ (غیرچاپی)"
+                : "Beat Line (Non-Printing)",
+            onSelect: () => props.onInsertBlock("ghost_beat"),
+          },
           { kind: "separator", id: "sep-ins-1" },
           {
             kind: "item",
@@ -508,6 +624,66 @@ export function TopMenuBar(props: TopMenuBarProps) {
             onSelect: () => props.onApplyTemplate(tpl.id),
           })),
           { kind: "separator", id: "sep-fmt-4" },
+          ...(props.onStoreAlternate
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "fmt-store-alt",
+                  label:
+                    locale === "fa"
+                      ? "ذخیره برداشت جایگزین (Alternate)"
+                      : "Store Alternate Take",
+                  shortcut: "Ctrl+Alt+A",
+                  onSelect: props.onStoreAlternate,
+                },
+              ]
+            : []),
+          ...(props.onToggleBookmark
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "fmt-bookmark",
+                  label:
+                    locale === "fa"
+                      ? "نشانک‌گذاری / حذف نشانک بند"
+                      : "Toggle Block Bookmark",
+                  shortcut: "Ctrl+Alt+B",
+                  onSelect: props.onToggleBookmark,
+                },
+              ]
+            : []),
+          ...(props.onSetBlockCheat
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "fmt-cheat-tight",
+                  label:
+                    locale === "fa"
+                      ? "فشرده‌سازی فاصله بند (Cheat -)"
+                      : "Tighten Block Spacing (-)",
+                  onSelect: () => props.onSetBlockCheat?.(-1),
+                },
+                {
+                  kind: "item" as const,
+                  id: "fmt-cheat-loose",
+                  label:
+                    locale === "fa"
+                      ? "باز کردن فاصله بند (Cheat +)"
+                      : "Loosen Block Spacing (+)",
+                  onSelect: () => props.onSetBlockCheat?.(1),
+                },
+                {
+                  kind: "item" as const,
+                  id: "fmt-cheat-reset",
+                  label:
+                    locale === "fa"
+                      ? "بازنشانی فاصله بند"
+                      : "Reset Block Spacing",
+                  onSelect: () => props.onSetBlockCheat?.(0),
+                },
+              ]
+            : []),
+          { kind: "separator", id: "sep-fmt-5" },
           {
             kind: "item",
             id: "fmt-settings",
@@ -577,6 +753,33 @@ export function TopMenuBar(props: TopMenuBarProps) {
             label: t.settingsTabPage,
             onSelect: () => props.onOpenSettings("page"),
           },
+          ...(props.onToggleSceneLock || props.onToggleOmitActiveScene
+            ? [{ kind: "separator" as const, id: "sep-doc-4" }]
+            : []),
+          ...(props.onToggleSceneLock
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "doc-lock-scenes",
+                  label: locale === "fa" ? "قفل شماره صحنه‌ها" : "Lock Scene Numbers",
+                  checked: Boolean(props.scenesLocked),
+                  onSelect: props.onToggleSceneLock,
+                },
+              ]
+            : []),
+          ...(props.onToggleOmitActiveScene
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "doc-omit-scene",
+                  label:
+                    locale === "fa"
+                      ? "حذف / بازگردانی صحنه فعال"
+                      : "Omit / Restore Active Scene",
+                  onSelect: props.onToggleOmitActiveScene,
+                },
+              ]
+            : []),
         ],
       },
       {
@@ -601,7 +804,76 @@ export function TopMenuBar(props: TopMenuBarProps) {
             label: t.runHygiene,
             onSelect: props.onRunHygiene,
           },
+          ...(props.onOpenDialogueTuner ||
+          props.onToggleTagMode ||
+          props.onOpenBreakdownReport ||
+          props.onOpenFormatAssistant
+            ? [{ kind: "separator" as const, id: "sep-tools-studio" }]
+            : []),
+          ...(props.onOpenDialogueTuner
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "tools-dialogue-tuner",
+                  label: locale === "fa" ? "تنظیم‌کننده لحن دیالوگ" : "Dialogue Tuner",
+                  onSelect: props.onOpenDialogueTuner,
+                },
+              ]
+            : []),
+          ...(props.onToggleTagMode
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "tools-tag-mode",
+                  label:
+                    locale === "fa"
+                      ? "حالت برچسب‌گذاری تولید"
+                      : "Production Tag Mode",
+                  checked: Boolean(props.tagModeActive),
+                  onSelect: props.onToggleTagMode,
+                },
+              ]
+            : []),
+          ...(props.onOpenBreakdownReport
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "tools-breakdown",
+                  label:
+                    locale === "fa"
+                      ? "گزارش تفکیک تولید (Breakdown)"
+                      : "Production Breakdown Report",
+                  onSelect: props.onOpenBreakdownReport,
+                },
+              ]
+            : []),
+          ...(props.onOpenFormatAssistant
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "tools-format-assistant",
+                  label:
+                    locale === "fa"
+                      ? "دستیار قالب‌بندی خودکار"
+                      : "Format Assistant",
+                  shortcut: "Ctrl+Alt+F",
+                  onSelect: props.onOpenFormatAssistant,
+                },
+              ]
+            : []),
           { kind: "separator", id: "sep-tools-1" },
+          {
+            kind: "item",
+            id: "tools-shortcuts-remap",
+            label: locale === "fa" ? "سفارشی‌سازی میان‌برها" : "Remap Shortcuts",
+            onSelect: () => props.onOpenSettings("shortcuts"),
+          },
+          {
+            kind: "item",
+            id: "tools-autosave",
+            label: locale === "fa" ? "ذخیره خودکار و پشتیبان‌ها" : "Autosave & Backups",
+            onSelect: () => props.onOpenSettings("autosave"),
+          },
           {
             kind: "item",
             id: "tools-settings",

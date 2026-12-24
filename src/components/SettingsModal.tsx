@@ -4,20 +4,42 @@ import {
   Check,
   Copy,
   Download,
+  FileJson,
+  FileText,
+  Globe,
+  HardDrive,
   Italic,
+  Keyboard,
+  LayoutTemplate,
   Pencil,
+  Plus,
+  Printer,
+  RotateCcw,
+  Sliders,
+  Sparkles,
   Trash2,
+  Type,
   Underline,
   Upload,
   X,
 } from "lucide-react";
-import { generateId, resolveTextDirection } from "../ipc/persianLocal";
+import {
+  DEFAULT_KEYBINDINGS,
+  formatKeyboardEventToBinding,
+  generateId,
+  resolveTextDirection,
+  sanitizeAppSettings,
+} from "../ipc/persianLocal";
+import { DEFAULT_CONTINUATION_CONFIG } from "../ipc/studioTools";
 import type {
+  AppSettings,
+  ContinuationConfig,
   DialogueLayout,
   ElementStyleSpec,
   FontCatalogEntry,
   PaperSize,
   ScriptDirection,
+  ShortcutActionId,
   TemplateDefinition,
   TextAlign,
 } from "../ipc/types";
@@ -30,7 +52,14 @@ import {
 } from "../i18n/messages";
 import { StudioDialog } from "./StudioDialog";
 
-export type SettingsTab = "styles" | "page" | "templates" | "writing";
+export type SettingsTab =
+  | "styles"
+  | "page"
+  | "templates"
+  | "writing"
+  | "shortcuts"
+  | "autosave"
+  | "web";
 type DimUnit = "cm" | "mm";
 
 export type StyleElementKey =
@@ -61,6 +90,26 @@ const STYLE_KEYS: readonly StyleElementKey[] = [
 const FALLBACK_SYSTEM_FONTS = ["B Lotus", "B Nazanin", "Calibri"];
 const ZOOM_OPTIONS = [75, 85, 100, 115, 125, 140, 150] as const;
 
+const SHORTCUT_ACTION_META: readonly {
+  id: ShortcutActionId;
+  fa: string;
+  en: string;
+}[] = [
+  { id: "commandPalette", fa: "پالت دستورها", en: "Command Palette" },
+  { id: "toggleInspector", fa: "بازرس استودیو (یادداشت و بازبینی)", en: "Toggle Studio Inspector" },
+  { id: "addNote", fa: "افزودن یادداشت روی بند فعال", en: "Add Note on Active Block" },
+  { id: "toggleTypewriter", fa: "اسکرول تایپ‌رایتر", en: "Toggle Typewriter Scroll" },
+  { id: "findReplace", fa: "جستجو و جایگزینی", en: "Find & Replace" },
+  { id: "runHygiene", fa: "بهداشت متن فارسی", en: "Run Persian Hygiene" },
+  { id: "openSettings", fa: "تنظیمات و قالب‌ها", en: "Open Preferences" },
+  { id: "quickPdf", fa: "چاپ / PDF سریع", en: "Quick PDF / Print" },
+  { id: "storeAlternate", fa: "ذخیره برداشت جایگزین (Alternate)", en: "Store Alternate Take" },
+  { id: "toggleBookmark", fa: "نشانک‌گذاری / حذف نشانک بند", en: "Toggle Block Bookmark" },
+  { id: "toggleSplitPane", fa: "نمای دوپنجره‌ای (Split-Screen)", en: "Toggle Split-Screen View" },
+  { id: "toggleStoryMap", fa: "نوار نقشه داستان (Story Map)", en: "Toggle Story Map Bar" },
+  { id: "openFormatAssistant", fa: "دستیار قالب‌بندی خودکار", en: "Open Format Assistant" },
+];
+
 export interface SettingsModalProps {
   open: boolean;
   initialTab?: SettingsTab;
@@ -68,6 +117,10 @@ export interface SettingsModalProps {
   templates: TemplateDefinition[];
   fonts: FontCatalogEntry[];
   scriptDir: ScriptDirection;
+  appSettings: AppSettings;
+  onUpdateAppSettings: (patch: Partial<AppSettings>) => void;
+  onResetAppSettings: () => void;
+  onOpenExportModal?: () => void;
   autoZwnjEnabled: boolean;
   normalizeEnabled: boolean;
   zoomPercent: number;
@@ -83,6 +136,8 @@ export interface SettingsModalProps {
   onChangeZoom: (z: number) => void;
   onChangeTheme: (t: ThemeMode) => void;
   onChangeLocale: (l: Locale) => void;
+  continuationConfig?: ContinuationConfig;
+  onUpdateContinuationConfig?: (cfg: ContinuationConfig) => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
 }
@@ -122,6 +177,48 @@ function specPreviewStyle(
   };
 }
 
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v)
+    ? Math.max(min, Math.min(max, v))
+    : fallback;
+}
+
+function sanitizeElementSpec(spec: ElementStyleSpec): ElementStyleSpec {
+  return {
+    ...spec,
+    font_size_pt: clampNum(spec.font_size_pt, 6, 48, 12),
+    indent_start_mm: clampNum(spec.indent_start_mm, 0, 150, 0),
+    indent_end_mm: clampNum(spec.indent_end_mm, 0, 150, 0),
+    space_before_pt: clampNum(spec.space_before_pt, 0, 72, 0),
+    space_after_pt: clampNum(spec.space_after_pt, 0, 72, 0),
+    line_height_ratio: clampNum(spec.line_height_ratio, 1, 3, 1.6),
+  };
+}
+
+function sanitizeImportedTemplate(raw: TemplateDefinition): TemplateDefinition {
+  return {
+    ...raw,
+    page_width_mm: clampNum(raw.page_width_mm, 100, 420, 210),
+    page_height_mm: clampNum(raw.page_height_mm, 140, 594, 297),
+    margin_top_mm: clampNum(raw.margin_top_mm, 5, 80, 20),
+    margin_bottom_mm: clampNum(raw.margin_bottom_mm, 5, 80, 20),
+    margin_inline_start_mm: clampNum(raw.margin_inline_start_mm, 5, 80, 25),
+    margin_inline_end_mm: clampNum(raw.margin_inline_end_mm, 5, 80, 20),
+    speaker_column_mm: clampNum(raw.speaker_column_mm, 0, 100, 34),
+    speaker_gutter_mm: clampNum(raw.speaker_gutter_mm, 0, 30, 4),
+    act_heading: sanitizeElementSpec(raw.act_heading),
+    scene_heading: sanitizeElementSpec(raw.scene_heading),
+    action: sanitizeElementSpec(raw.action),
+    character: sanitizeElementSpec(raw.character),
+    parenthetical: sanitizeElementSpec(raw.parenthetical),
+    inline_parenthetical: sanitizeElementSpec(raw.inline_parenthetical),
+    dialogue: sanitizeElementSpec(raw.dialogue),
+    stage_direction: sanitizeElementSpec(raw.stage_direction),
+    transition: sanitizeElementSpec(raw.transition),
+    shot: sanitizeElementSpec(raw.shot),
+  };
+}
+
 function isValidTemplatePayload(raw: unknown): raw is TemplateDefinition {
   if (!raw || typeof raw !== "object") return false;
   const obj = raw as Record<string, unknown>;
@@ -142,6 +239,10 @@ export function SettingsModal({
   templates,
   fonts,
   scriptDir,
+  appSettings,
+  onUpdateAppSettings,
+  onResetAppSettings,
+  onOpenExportModal,
   autoZwnjEnabled,
   normalizeEnabled,
   zoomPercent,
@@ -157,10 +258,14 @@ export function SettingsModal({
   onChangeZoom,
   onChangeTheme,
   onChangeLocale,
+  continuationConfig,
+  onUpdateContinuationConfig,
   onNotify,
   onClose,
 }: SettingsModalProps) {
   const t = MESSAGES[locale];
+  const isFa = locale === "fa";
+  const effectiveCont = continuationConfig ?? DEFAULT_CONTINUATION_CONFIG;
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [draft, setDraft] = useState<TemplateDefinition>(template);
@@ -174,7 +279,17 @@ export function SettingsModal({
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // ZWNJ lexicon editor state
+  const [denyDraft, setDenyDraft] = useState("");
+  const [joinFirstDraft, setJoinFirstDraft] = useState("");
+  const [joinSecondDraft, setJoinSecondDraft] = useState("");
+
+  // Shortcut remapper state
+  const [capturingAction, setCapturingAction] = useState<ShortcutActionId | null>(null);
+  const [shortcutConflict, setShortcutConflict] = useState<string | null>(null);
+
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const importBundleRef = useRef<HTMLInputElement | null>(null);
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
@@ -185,9 +300,47 @@ export function SettingsModal({
       setTemplateError(null);
       setConfirmDeleteId(null);
       setRenamingId(null);
+      setCapturingAction(null);
+      setShortcutConflict(null);
     }
     wasOpenRef.current = open;
   }, [open, initialTab, template]);
+
+  useEffect(() => {
+    if (!capturingAction) return;
+    const onCapture = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setCapturingAction(null);
+        return;
+      }
+      const binding = formatKeyboardEventToBinding(e);
+      if (!binding) return;
+      const conflictAction = (
+        Object.entries(appSettings.keybindings) as [ShortcutActionId, string][]
+      ).find(([act, b]) => act !== capturingAction && b.toLowerCase() === binding.toLowerCase());
+      if (conflictAction) {
+        const meta = SHORTCUT_ACTION_META.find((m) => m.id === conflictAction[0]);
+        setShortcutConflict(
+          isFa
+            ? `تداخل با «${meta?.fa ?? conflictAction[0]}» (${binding})`
+            : `Conflicts with "${meta?.en ?? conflictAction[0]}" (${binding})`
+        );
+      } else {
+        setShortcutConflict(null);
+      }
+      onUpdateAppSettings({
+        keybindings: {
+          ...appSettings.keybindings,
+          [capturingAction]: binding,
+        },
+      });
+      setCapturingAction(null);
+    };
+    window.addEventListener("keydown", onCapture, true);
+    return () => window.removeEventListener("keydown", onCapture, true);
+  }, [appSettings.keybindings, capturingAction, isFa, onUpdateAppSettings]);
 
   const { bundledFonts, systemFonts } = useMemo(() => {
     const bundled = fonts.filter((f) => f.is_bundled).map((f) => f.family);
@@ -344,16 +497,103 @@ export function SettingsModal({
         setTemplateError(t.templateImportError);
         return;
       }
-      const imported: TemplateDefinition = {
+      const imported: TemplateDefinition = sanitizeImportedTemplate({
         ...parsed,
         id: parsed.is_builtin ? generateId("tpl") : parsed.id || generateId("tpl"),
         is_builtin: false,
-      };
+      });
       await onSaveCustomTemplate(imported);
       onNotify(t.templateImportedToast);
     } catch {
       setTemplateError(t.templateImportError);
     }
+  };
+
+  const handleExportSettingsBundle = () => {
+    const bundle = {
+      schema: "farsi-draft-settings-v1",
+      exported_at: new Date().toISOString(),
+      settings: appSettings,
+    };
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "farsi-draft-preferences.json";
+    link.click();
+    URL.revokeObjectURL(url);
+    onNotify(isFa ? "تنظیمات ذخیره شد." : "Preferences bundle exported.");
+  };
+
+  const handleImportSettingsBundle = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as { settings?: Partial<AppSettings> } & Partial<AppSettings>;
+      const raw = parsed.settings ?? parsed;
+      const sanitized = sanitizeAppSettings(raw);
+      onUpdateAppSettings(sanitized);
+      onNotify(isFa ? "تنظیمات با موفقیت بارگذاری شد." : "Preferences imported.");
+    } catch {
+      onNotify(isFa ? "فایل تنظیمات معتبر نیست." : "Invalid preferences file.");
+    }
+  };
+
+  const handleAddDenyWord = () => {
+    const word = denyDraft.trim();
+    if (!word) return;
+    const prev = appSettings.zwnj_lexicon.deny_words;
+    if (prev.includes(word)) {
+      setDenyDraft("");
+      return;
+    }
+    onUpdateAppSettings({
+      zwnj_lexicon: {
+        ...appSettings.zwnj_lexicon,
+        deny_words: [...prev, word],
+      },
+    });
+    setDenyDraft("");
+  };
+
+  const handleRemoveDenyWord = (word: string) => {
+    onUpdateAppSettings({
+      zwnj_lexicon: {
+        ...appSettings.zwnj_lexicon,
+        deny_words: appSettings.zwnj_lexicon.deny_words.filter((w) => w !== word),
+      },
+    });
+  };
+
+  const handleAddCustomJoin = () => {
+    const first = joinFirstDraft.trim();
+    const second = joinSecondDraft.trim();
+    if (!first || !second) return;
+    const rule = `${first} ${second}`;
+    const prev = appSettings.zwnj_lexicon.custom_joins;
+    if (prev.includes(rule)) {
+      setJoinFirstDraft("");
+      setJoinSecondDraft("");
+      return;
+    }
+    onUpdateAppSettings({
+      zwnj_lexicon: {
+        ...appSettings.zwnj_lexicon,
+        custom_joins: [...prev, rule],
+      },
+    });
+    setJoinFirstDraft("");
+    setJoinSecondDraft("");
+  };
+
+  const handleRemoveCustomJoin = (idx: number) => {
+    onUpdateAppSettings({
+      zwnj_lexicon: {
+        ...appSettings.zwnj_lexicon,
+        custom_joins: appSettings.zwnj_lexicon.custom_joins.filter((_, i) => i !== idx),
+      },
+    });
   };
 
   const renderFontSelect = (
@@ -420,28 +660,39 @@ export function SettingsModal({
         </button>
       </div>
 
-      <div className="dialog-body">
-        <div className="segmented-control dialog-tabs" role="tablist" aria-label={t.settingsTitle}>
-          {(
-            [
-              ["styles", t.settingsTabStyles],
-              ["page", t.settingsTabPage],
-              ["templates", t.settingsTabTemplates],
-              ["writing", t.settingsTabWriting],
-            ] as const
-          ).map(([tabKey, tabLabel]) => (
-            <button
-              key={tabKey}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === tabKey}
-              className="segmented-btn"
-              onClick={() => setActiveTab(tabKey)}
-            >
-              {tabLabel}
-            </button>
-          ))}
-        </div>
+      <div className="dialog-body dialog-body--prefs">
+        <div className="prefs-shell">
+          <nav className="prefs-rail" role="tablist" aria-label={t.settingsTitle}>
+            {(
+              [
+                ["styles", t.settingsTabStyles, Type],
+                ["page", t.settingsTabPage, Sliders],
+                ["templates", t.settingsTabTemplates, LayoutTemplate],
+                ["writing", t.settingsTabWriting, Sparkles],
+                ["shortcuts", isFa ? "میان‌برهای کیبورد" : "Shortcuts", Keyboard],
+                ["autosave", isFa ? "ذخیره و پشتیبان" : "Autosave & Backups", HardDrive],
+                ["web", isFa ? "خروجی و وب" : "Export & Web", Globe],
+              ] as const
+            ).map(([tabKey, tabLabel, Icon]) => (
+              <button
+                key={tabKey}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tabKey}
+                className={
+                  activeTab === tabKey
+                    ? "prefs-nav-btn prefs-nav-btn--active"
+                    : "prefs-nav-btn"
+                }
+                onClick={() => setActiveTab(tabKey)}
+              >
+                <Icon size={14} aria-hidden="true" />
+                <span>{tabLabel}</span>
+              </button>
+            ))}
+          </nav>
+
+          <div className="prefs-content">
 
         {activeTab === "styles" && (
           <div className="settings-styles-layout">
@@ -1253,6 +1504,130 @@ export function SettingsModal({
                 </label>
               </div>
             </fieldset>
+
+            {onUpdateContinuationConfig && (
+              <fieldset className="form-fieldset">
+                <legend className="form-legend">
+                  {isFa
+                    ? "برچسب‌های ادامه دیالوگ و صحنه (More / Cont'd)"
+                    : "Dialogue & Scene Continuations (More / Cont'd)"}
+                </legend>
+                <div className="form-two-col">
+                  <label className="form-field" htmlFor="cont-more-fa">
+                    <span className="form-label">
+                      {isFa ? "برچسب انتهای صفحه (فارسی)" : "Bottom-of-Page More (FA)"}
+                    </span>
+                    <input
+                      id="cont-more-fa"
+                      type="text"
+                      dir="rtl"
+                      className="form-input form-input--compact"
+                      value={effectiveCont.more_label_fa}
+                      onChange={(e) =>
+                        onUpdateContinuationConfig({
+                          ...effectiveCont,
+                          more_label_fa: e.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="form-field" htmlFor="cont-contd-fa">
+                    <span className="form-label">
+                      {isFa ? "برچسب ادامه گوینده (فارسی)" : "Speaker Cont'd (FA)"}
+                    </span>
+                    <input
+                      id="cont-contd-fa"
+                      type="text"
+                      dir="rtl"
+                      className="form-input form-input--compact"
+                      value={effectiveCont.contd_label_fa}
+                      onChange={(e) =>
+                        onUpdateContinuationConfig({
+                          ...effectiveCont,
+                          contd_label_fa: e.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+
+                <div className="form-two-col">
+                  <label className="form-field" htmlFor="cont-more-en">
+                    <span className="form-label">
+                      {isFa ? "برچسب انتهای صفحه (لاتین)" : "Bottom-of-Page More (EN)"}
+                    </span>
+                    <input
+                      id="cont-more-en"
+                      type="text"
+                      dir="ltr"
+                      className="form-input form-input--compact"
+                      value={effectiveCont.more_label_en}
+                      onChange={(e) =>
+                        onUpdateContinuationConfig({
+                          ...effectiveCont,
+                          more_label_en: e.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="form-field" htmlFor="cont-contd-en">
+                    <span className="form-label">
+                      {isFa ? "برچسب ادامه گوینده (لاتین)" : "Speaker Cont'd (EN)"}
+                    </span>
+                    <input
+                      id="cont-contd-en"
+                      type="text"
+                      dir="ltr"
+                      className="form-input form-input--compact"
+                      value={effectiveCont.contd_label_en}
+                      onChange={(e) =>
+                        onUpdateContinuationConfig({
+                          ...effectiveCont,
+                          contd_label_en: e.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+
+                <div className="checkbox-row">
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={effectiveCont.auto_contd_after_action}
+                      onChange={(e) =>
+                        onUpdateContinuationConfig({
+                          ...effectiveCont,
+                          auto_contd_after_action: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>
+                      {isFa
+                        ? "درج خودکار «(ادامه)» پس از وقفه کنش کوتاه"
+                        : "Auto-insert (CONT'D) after interrupted dialogue"}
+                    </span>
+                  </label>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={effectiveCont.show_scene_continued}
+                      onChange={(e) =>
+                        onUpdateContinuationConfig({
+                          ...effectiveCont,
+                          show_scene_continued: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>
+                      {isFa
+                        ? "نمایش نشانه ادامه صحنه در شکست صفحه"
+                        : "Show scene CONTINUED markers across page breaks"}
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+            )}
           </div>
         )}
 
@@ -1454,7 +1829,189 @@ export function SettingsModal({
                 />
                 <span>{t.liveNormalize}</span>
               </label>
+
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={appSettings.typewriter_scroll}
+                  onChange={(e) =>
+                    onUpdateAppSettings({ typewriter_scroll: e.target.checked })
+                  }
+                />
+                <span>
+                  {isFa
+                    ? "اسکرول تایپ‌رایتر (نگه‌داشتن مکان‌نما در مرکز صفحه)"
+                    : "Typewriter Scroll (keep caret vertically centered)"}
+                </span>
+              </label>
             </fieldset>
+
+            <fieldset className="form-fieldset">
+              <legend className="form-legend">
+                {isFa ? "واژه‌نامه سفارشی نیم‌فاصله (ZWNJ)" : "Custom ZWNJ Lexicon"}
+              </legend>
+              <p className="analytics-note">
+                {isFa
+                  ? "واژه‌هایی که نباید نیم‌فاصله بگیرند (استثناها) یا جفت‌واژه‌هایی که باید با نیم‌فاصله به هم بچسبند را اینجا تعریف کنید."
+                  : "Manage exception words that should never auto-join with ZWNJ, plus custom two-word pairs that always join."}
+              </p>
+
+              <div className="lexicon-block">
+                <span className="form-label">
+                  {isFa ? "فهرست استثناها (جلوگیری از نیم‌فاصله)" : "Exception Deny-List"}
+                </span>
+                <div className="lexicon-input-row">
+                  <input
+                    type="text"
+                    className="form-input form-input--compact"
+                    value={denyDraft}
+                    onChange={(e) => setDenyDraft(e.target.value)}
+                    placeholder={isFa ? "مثلاً: میانه" : "e.g. میانه"}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddDenyWord();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="modal-btn modal-btn--compact"
+                    onClick={handleAddDenyWord}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    <span>{isFa ? "افزودن" : "Add"}</span>
+                  </button>
+                </div>
+                <div className="lexicon-chips">
+                  {appSettings.zwnj_lexicon.deny_words.length === 0 ? (
+                    <span className="analytics-note">
+                      {isFa ? "استثنای سفارشی ثبت نشده است." : "No custom deny words."}
+                    </span>
+                  ) : (
+                    appSettings.zwnj_lexicon.deny_words.map((w) => (
+                      <span key={w} className="lexicon-chip">
+                        <span>{w}</span>
+                        <button
+                          type="button"
+                          className="lexicon-chip-remove"
+                          aria-label={`${isFa ? "حذف" : "Remove"} ${w}`}
+                          onClick={() => handleRemoveDenyWord(w)}
+                        >
+                          <X size={11} aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="lexicon-block">
+                <span className="form-label">
+                  {isFa
+                    ? "جفت‌واژه‌های سفارشی نیم‌فاصله (اول + دوم)"
+                    : "Custom Join Pairs (first + second)"}
+                </span>
+                <div className="lexicon-input-row">
+                  <input
+                    type="text"
+                    className="form-input form-input--compact"
+                    value={joinFirstDraft}
+                    onChange={(e) => setJoinFirstDraft(e.target.value)}
+                    placeholder={isFa ? "واژه اول (مثلاً: فیلم)" : "First word"}
+                  />
+                  <input
+                    type="text"
+                    className="form-input form-input--compact"
+                    value={joinSecondDraft}
+                    onChange={(e) => setJoinSecondDraft(e.target.value)}
+                    placeholder={isFa ? "واژه دوم (مثلاً: نامه)" : "Second word"}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddCustomJoin();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="modal-btn modal-btn--compact"
+                    onClick={handleAddCustomJoin}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    <span>{isFa ? "افزودن" : "Add"}</span>
+                  </button>
+                </div>
+                <div className="lexicon-chips">
+                  {appSettings.zwnj_lexicon.custom_joins.length === 0 ? (
+                    <span className="analytics-note">
+                      {isFa ? "جفت‌واژه سفارشی ثبت نشده است." : "No custom join pairs."}
+                    </span>
+                  ) : (
+                    appSettings.zwnj_lexicon.custom_joins.map((rule, idx) => {
+                      const [a = "", b = ""] = rule.trim().split(/\s+/);
+                      return (
+                        <span key={`${rule}-${idx}`} className="lexicon-chip">
+                          <span>
+                            {a} + {b} → {a}‌{b}
+                          </span>
+                          <button
+                            type="button"
+                            className="lexicon-chip-remove"
+                            aria-label={`${isFa ? "حذف" : "Remove"} ${rule}`}
+                            onClick={() => handleRemoveCustomJoin(idx)}
+                          >
+                            <X size={11} aria-hidden="true" />
+                          </button>
+                        </span>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </fieldset>
+
+            <div className="form-two-col">
+              <label className="form-field" htmlFor="writing-daily-goal">
+                <span className="form-label">
+                  {isFa ? "هدف واژگان روزانه" : "Daily Word Goal"}
+                </span>
+                <input
+                  id="writing-daily-goal"
+                  type="number"
+                  min={100}
+                  max={25000}
+                  step={100}
+                  className="form-input form-input--compact"
+                  value={appSettings.daily_word_goal}
+                  onChange={(e) =>
+                    onUpdateAppSettings({
+                      daily_word_goal: Math.max(100, Number(e.target.value) || 1000),
+                    })
+                  }
+                />
+              </label>
+
+              <label className="form-field" htmlFor="writing-sprint-min">
+                <span className="form-label">
+                  {isFa ? "مدت پیش‌فرض اسپرینت (دقیقه)" : "Default Sprint (minutes)"}
+                </span>
+                <input
+                  id="writing-sprint-min"
+                  type="number"
+                  min={5}
+                  max={120}
+                  step={5}
+                  className="form-input form-input--compact"
+                  value={appSettings.default_sprint_minutes}
+                  onChange={(e) =>
+                    onUpdateAppSettings({
+                      default_sprint_minutes: Math.max(5, Number(e.target.value) || 25),
+                    })
+                  }
+                />
+              </label>
+            </div>
 
             <div className="form-two-col">
               <label className="form-field" htmlFor="writing-zoom">
@@ -1501,59 +2058,337 @@ export function SettingsModal({
             </label>
           </div>
         )}
+
+        {activeTab === "shortcuts" && (
+          <div className="export-panel">
+            <fieldset className="form-fieldset">
+              <legend className="form-legend">
+                {isFa ? "سفارشی‌سازی میان‌برهای کیبورد" : "Interactive Shortcut Remapper"}
+              </legend>
+              <p className="analytics-note">
+                {isFa
+                  ? "روی هر کلید بزنید و ترکیب کلید دلخواه خود را فشار دهید (برای لغو، Esc بزنید)."
+                  : "Click any binding button and press your preferred key combination (press Esc to cancel)."}
+              </p>
+
+              {shortcutConflict && (
+                <div className="error-summary" role="alert">
+                  <span>{shortcutConflict}</span>
+                </div>
+              )}
+
+              <div className="shortcut-remap-list">
+                {SHORTCUT_ACTION_META.map((item) => {
+                  const isCapturing = capturingAction === item.id;
+                  const currentBinding =
+                    appSettings.keybindings[item.id] ?? DEFAULT_KEYBINDINGS[item.id];
+                  return (
+                    <div key={item.id} className="shortcut-remap-row">
+                      <span>{isFa ? item.fa : item.en}</span>
+                      <button
+                        type="button"
+                        className={
+                          isCapturing
+                            ? "modal-btn modal-btn--compact modal-btn--primary"
+                            : "modal-btn modal-btn--compact"
+                        }
+                        onClick={() =>
+                          setCapturingAction(isCapturing ? null : item.id)
+                        }
+                      >
+                        <kbd dir="ltr">
+                          {isCapturing
+                            ? isFa
+                              ? "کلیدها را بزنید..."
+                              : "Press keys..."
+                            : currentBinding}
+                        </kbd>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="settings-inline-actions">
+                <button
+                  type="button"
+                  className="modal-btn modal-btn--compact"
+                  onClick={() => {
+                    setShortcutConflict(null);
+                    onUpdateAppSettings({ keybindings: { ...DEFAULT_KEYBINDINGS } });
+                    onNotify(
+                      isFa ? "میان‌برها به حالت پیش‌فرض بازگشت." : "Shortcuts reset to defaults."
+                    );
+                  }}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>{isFa ? "بازنشانی میان‌برها" : "Reset Shortcuts"}</span>
+                </button>
+              </div>
+            </fieldset>
+          </div>
+        )}
+
+        {activeTab === "autosave" && (
+          <div className="export-panel">
+            <fieldset className="form-fieldset">
+              <legend className="form-legend">
+                {isFa ? "سیاست ذخیره خودکار و پشتیبان‌گیری" : "Autosave & Backup Policy"}
+              </legend>
+
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={appSettings.autosave.enabled}
+                  onChange={(e) =>
+                    onUpdateAppSettings({
+                      autosave: { ...appSettings.autosave, enabled: e.target.checked },
+                    })
+                  }
+                />
+                <span>{isFa ? "فعال‌بودن ذخیره خودکار" : "Enable automatic saving"}</span>
+              </label>
+
+              <div className="form-two-col">
+                <label className="form-field" htmlFor="autosave-debounce">
+                  <span className="form-label">
+                    {isFa ? "تاخیر ذخیره خودکار (میلی‌ثانیه)" : "Autosave delay (ms)"}
+                  </span>
+                  <input
+                    id="autosave-debounce"
+                    type="number"
+                    min={400}
+                    max={15000}
+                    step={250}
+                    className="form-input form-input--compact"
+                    value={appSettings.autosave.debounce_ms}
+                    onChange={(e) =>
+                      onUpdateAppSettings({
+                        autosave: {
+                          ...appSettings.autosave,
+                          debounce_ms: Math.max(400, Number(e.target.value) || 1500),
+                        },
+                      })
+                    }
+                  />
+                </label>
+
+                <label className="form-field" htmlFor="autosave-snapshot-interval">
+                  <span className="form-label">
+                    {isFa
+                      ? "فاصله پشتیبان خودکار (دقیقه، ۰ = خاموش)"
+                      : "Auto-snapshot interval (min, 0 = off)"}
+                  </span>
+                  <input
+                    id="autosave-snapshot-interval"
+                    type="number"
+                    min={0}
+                    max={120}
+                    step={5}
+                    className="form-input form-input--compact"
+                    value={appSettings.autosave.auto_snapshot_interval_min}
+                    onChange={(e) =>
+                      onUpdateAppSettings({
+                        autosave: {
+                          ...appSettings.autosave,
+                          auto_snapshot_interval_min: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      })
+                    }
+                  />
+                </label>
+              </div>
+
+              <label className="form-field" htmlFor="autosave-max-snaps">
+                <span className="form-label">
+                  {isFa ? "حداکثر تعداد پشتیبان‌های نگهداری‌شده" : "Max retained snapshots"}
+                </span>
+                <input
+                  id="autosave-max-snaps"
+                  type="number"
+                  min={5}
+                  max={200}
+                  step={5}
+                  className="form-input form-input--compact"
+                  value={appSettings.autosave.max_snapshots}
+                  onChange={(e) =>
+                    onUpdateAppSettings({
+                      autosave: {
+                        ...appSettings.autosave,
+                        max_snapshots: Math.max(5, Number(e.target.value) || 40),
+                      },
+                    })
+                  }
+                />
+              </label>
+            </fieldset>
+
+            <fieldset className="form-fieldset">
+              <legend className="form-legend">
+                {isFa ? "پشتیبان‌گیری و بازیابی تنظیمات" : "Preferences Bundle"}
+              </legend>
+              <input
+                ref={importBundleRef}
+                type="file"
+                accept=".json"
+                hidden
+                onChange={(e) => void handleImportSettingsBundle(e)}
+              />
+              <div className="settings-inline-actions">
+                <button
+                  type="button"
+                  className="modal-btn modal-btn--compact"
+                  onClick={handleExportSettingsBundle}
+                >
+                  <Download size={14} aria-hidden="true" />
+                  <span>{isFa ? "برون‌ریزی بسته تنظیمات" : "Export Settings Bundle"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="modal-btn modal-btn--compact"
+                  onClick={() => importBundleRef.current?.click()}
+                >
+                  <Upload size={14} aria-hidden="true" />
+                  <span>{isFa ? "درون‌ریزی بسته تنظیمات" : "Import Settings Bundle"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="modal-btn modal-btn--compact"
+                  onClick={() => {
+                    onResetAppSettings();
+                    onNotify(
+                      isFa ? "تنظیمات به پیش‌فرض بازنشانی شد." : "All preferences reset to default."
+                    );
+                  }}
+                >
+                  <RotateCcw size={14} aria-hidden="true" />
+                  <span>{isFa ? "بازنشانی کل تنظیمات" : "Reset All Settings"}</span>
+                </button>
+              </div>
+            </fieldset>
+          </div>
+        )}
+
+        {activeTab === "web" && (
+          <div className="export-panel">
+            <fieldset className="form-fieldset">
+              <legend className="form-legend">
+                {isFa ? "ابزارهای نسخه وب و چاپ مستقیم" : "Web Parity & Direct Print"}
+              </legend>
+              <p className="analytics-note">
+                {isFa
+                  ? "در حالت مرورگر می‌توانید پرونده کامل پروژه (.fdrst.json) را ذخیره یا باز کنید، متن‌های Fountain و Markdown را درون‌ریزی کنید، و با صفحه‌بندی چاپی مرورگر خروجی PDF بگیرید."
+                  : "In browser mode, save/open complete .fdrst.json project bundles, import Fountain or Markdown scripts, and print directly with manuscript print CSS."}
+              </p>
+              <div className="settings-inline-actions">
+                {onOpenExportModal && (
+                  <button
+                    type="button"
+                    className="modal-btn modal-btn--compact modal-btn--primary"
+                    onClick={() => {
+                      onClose();
+                      onOpenExportModal();
+                    }}
+                  >
+                    <FileJson size={14} aria-hidden="true" />
+                    <span>{isFa ? "باز کردن پنجره خروجی / درون‌ریزی" : "Open Export / Import"}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="modal-btn modal-btn--compact"
+                  onClick={() => {
+                    onClose();
+                    window.setTimeout(() => window.print(), 120);
+                  }}
+                >
+                  <Printer size={14} aria-hidden="true" />
+                  <span>{isFa ? "چاپ / ذخیره PDF مرورگر" : "Print / Save Browser PDF"}</span>
+                </button>
+              </div>
+            </fieldset>
+            <div className="export-summary-strip">
+              <FileText size={14} aria-hidden="true" />
+              <span>
+                {isFa
+                  ? "موتور صفحه‌بندی و خروجی بومی Typst / DOCX / SQLite WAL روی دسکتاپ نیز هم‌زمان به‌روزرسانی شده‌اند."
+                  : "Desktop Typst PDF, lossless DOCX hanging-column round-trip, and SQLite WAL incremental saves are synchronized."}
+              </span>
+            </div>
+          </div>
+        )}
+          </div>
+        </div>
       </div>
 
       <div className="dialog-footer dialog-footer--settings">
-        <form
-          className="save-new-template-form"
-          onSubmit={(e) => void handleSaveAsNew(e)}
-          noValidate
-        >
-          <input
-            type="text"
-            dir={resolveTextDirection(newTemplateName, dir)}
-            className="form-input form-input--compact"
-            value={newTemplateName}
-            placeholder={t.newTemplateName}
-            aria-label={t.newTemplateName}
-            aria-invalid={saveError !== null}
-            onChange={(e) => {
-              setNewTemplateName(e.target.value);
-              if (saveError) setSaveError(null);
-            }}
-          />
-          <button type="submit" className="modal-btn modal-btn--compact">
-            {t.saveAsNewTemplate}
-          </button>
-          {saveError && (
-            <span role="alert" className="field-error">
-              {saveError}
-            </span>
-          )}
-        </form>
-
-        <div className="settings-footer-actions">
-          <button type="button" className="modal-btn" onClick={onClose}>
-            {t.close}
-          </button>
-          {!draft.is_builtin && (
-            <button
-              type="button"
-              className="modal-btn"
-              disabled={busy}
-              onClick={() => void handleSaveExistingCustom()}
+        {activeTab === "styles" || activeTab === "page" || activeTab === "templates" ? (
+          <>
+            <form
+              className="save-new-template-form"
+              onSubmit={(e) => void handleSaveAsNew(e)}
+              noValidate
             >
-              {t.saveTemplateChanges}
-            </button>
-          )}
-          <button
-            type="button"
-            className="modal-btn modal-btn--primary"
-            onClick={handleApplyToDocument}
-          >
-            {t.applyToDocument}
-          </button>
-        </div>
+              <input
+                type="text"
+                dir={resolveTextDirection(newTemplateName, dir)}
+                className="form-input form-input--compact"
+                value={newTemplateName}
+                placeholder={t.newTemplateName}
+                aria-label={t.newTemplateName}
+                aria-invalid={saveError !== null}
+                onChange={(e) => {
+                  setNewTemplateName(e.target.value);
+                  if (saveError) setSaveError(null);
+                }}
+              />
+              <button type="submit" className="modal-btn modal-btn--compact">
+                {t.saveAsNewTemplate}
+              </button>
+              {saveError && (
+                <span role="alert" className="field-error">
+                  {saveError}
+                </span>
+              )}
+            </form>
+
+            <div className="settings-footer-actions">
+              <button type="button" className="modal-btn" onClick={onClose}>
+                {t.close}
+              </button>
+              {!draft.is_builtin && (
+                <button
+                  type="button"
+                  className="modal-btn"
+                  disabled={busy}
+                  onClick={() => void handleSaveExistingCustom()}
+                >
+                  {t.saveTemplateChanges}
+                </button>
+              )}
+              <button
+                type="button"
+                className="modal-btn modal-btn--primary"
+                onClick={handleApplyToDocument}
+              >
+                {t.applyToDocument}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <span className="settings-hint">
+              {isFa
+                ? "تنظیمات این بخش بلافاصله و به صورت خودکار ذخیره می‌شوند."
+                : "Changes in this section are saved automatically."}
+            </span>
+            <div className="settings-footer-actions">
+              <button type="button" className="modal-btn modal-btn--primary" onClick={onClose}>
+                {t.close}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </StudioDialog>
   );

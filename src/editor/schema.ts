@@ -16,6 +16,7 @@ export const VALID_ELEMENT_KINDS: readonly ElementKind[] = [
   "stage_direction",
   "transition",
   "shot",
+  "ghost_beat",
 ];
 
 function isElementKind(value: unknown): value is ElementKind {
@@ -128,6 +129,49 @@ export const ScriptBlockNode = Node.create({
         },
         renderHTML: (attrs) =>
           attrs.dir ? { "data-dir-mode": attrs.dir } : {},
+      },
+      omitted: {
+        default: false,
+        parseHTML: (el) => el.getAttribute("data-omitted") === "true",
+        renderHTML: (attrs) => (attrs.omitted ? { "data-omitted": "true" } : {}),
+      },
+      revisionId: {
+        default: null as string | null,
+        parseHTML: (el) => el.getAttribute("data-revision-id") || null,
+        renderHTML: (attrs) =>
+          attrs.revisionId ? { "data-revision-id": attrs.revisionId } : {},
+      },
+      alternates: {
+        default: null as string[] | null,
+        parseHTML: () => null,
+        renderHTML: (attrs) =>
+          Array.isArray(attrs.alternates) && attrs.alternates.length > 1
+            ? { "data-alt-count": String(attrs.alternates.length) }
+            : {},
+      },
+      activeAlternateIndex: {
+        default: null as number | null,
+        parseHTML: () => null,
+        renderHTML: (attrs) =>
+          typeof attrs.activeAlternateIndex === "number" &&
+          Array.isArray(attrs.alternates) &&
+          attrs.alternates.length > 1
+            ? { "data-alt-index": String(attrs.activeAlternateIndex) }
+            : {},
+      },
+      cheatLevel: {
+        default: 0,
+        parseHTML: (el) => Number(el.getAttribute("data-cheat-level") || 0) || 0,
+        renderHTML: (attrs) =>
+          typeof attrs.cheatLevel === "number" && attrs.cheatLevel !== 0
+            ? { "data-cheat-level": String(attrs.cheatLevel) }
+            : {},
+      },
+      bookmarkLabel: {
+        default: null as string | null,
+        parseHTML: (el) => el.getAttribute("data-bookmark") || null,
+        renderHTML: (attrs) =>
+          attrs.bookmarkLabel ? { "data-bookmark": attrs.bookmarkLabel } : {},
       },
     };
   },
@@ -361,6 +405,18 @@ function blockToPmJson(block: ScriptBlock): PmJsonNode {
       synopsis: block.synopsis ?? null,
       colorTag: block.color_tag ?? null,
       dir: isBlockDirection(block.dir) ? block.dir : null,
+      omitted: Boolean(block.omitted),
+      revisionId: block.revision_id ?? null,
+      alternates:
+        Array.isArray(block.alternates) && block.alternates.length > 1
+          ? [...block.alternates]
+          : null,
+      activeAlternateIndex:
+        typeof block.active_alternate_index === "number"
+          ? block.active_alternate_index
+          : null,
+      cheatLevel: typeof block.cheat_level === "number" ? block.cheat_level : 0,
+      bookmarkLabel: block.bookmark_label ?? null,
     },
     content,
   };
@@ -445,6 +501,33 @@ function pmNodeToBlock(node: PmNode): ScriptBlock {
     dual_columns: null,
     dir,
     spans: hasAnyMarks ? mergedSpans : null,
+    omitted: node.attrs.omitted === true ? true : undefined,
+    revision_id: typeof node.attrs.revisionId === "string" && node.attrs.revisionId ? node.attrs.revisionId : null,
+    alternates: (() => {
+      const raw = node.attrs.alternates;
+      if (!Array.isArray(raw) || raw.length <= 1) return null;
+      const takes = raw.map((x) => String(x));
+      const idx =
+        typeof node.attrs.activeAlternateIndex === "number"
+          ? Math.max(0, Math.min(takes.length - 1, node.attrs.activeAlternateIndex))
+          : 0;
+      takes[idx] = node.textContent;
+      return takes;
+    })(),
+    active_alternate_index:
+      Array.isArray(node.attrs.alternates) && node.attrs.alternates.length > 1
+        ? typeof node.attrs.activeAlternateIndex === "number"
+          ? Math.max(0, Math.min(node.attrs.alternates.length - 1, node.attrs.activeAlternateIndex))
+          : 0
+        : null,
+    cheat_level:
+      typeof node.attrs.cheatLevel === "number" && node.attrs.cheatLevel !== 0
+        ? Math.max(-2, Math.min(2, Math.round(node.attrs.cheatLevel)))
+        : null,
+    bookmark_label:
+      typeof node.attrs.bookmarkLabel === "string" && node.attrs.bookmarkLabel.trim()
+        ? node.attrs.bookmarkLabel.trim()
+        : null,
   };
 }
 

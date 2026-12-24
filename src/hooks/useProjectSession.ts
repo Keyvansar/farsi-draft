@@ -1,47 +1,72 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc, isTauriRuntime, pickOpenPath, pickSavePath } from "../ipc/client";
+import { assignLockedSceneNumbers } from "../ipc/diff";
 import { generateId, toPersianDigits } from "../ipc/persianLocal";
 import {
   BUILTIN_TEMPLATES,
   resolveEffectiveTemplate,
   templateToLayoutPreset,
 } from "../ipc/templates";
+import {
+  addBlockAlternate,
+  applyFormatIssueFix,
+  clampCheatLevel,
+  cycleBlockAlternate,
+  getBlockAlternates,
+  remapBlockTagsAfterEdit,
+  removeActiveAlternate,
+  tagAllOccurrences,
+} from "../ipc/studioTools";
 import type {
+  AutosavePolicy,
   BeatCard,
+  ContinuationConfig,
   DocumentMetaPatch,
   ElementKind,
   FontCatalogEntry,
+  FormatIssue,
   LayoutPreset,
   LayoutStyle,
   PaginationMap,
+  ProductionTag,
   ProjectStateDto,
   ProjectTemplate,
+  RevisionSet,
   ScriptAnalytics,
   ScriptBlock,
   ScriptDirection,
   ScriptDocument,
   ScriptMode,
+  ScriptNote,
+  TagCategory,
   TemplateDefinition,
   TitlePage,
 } from "../ipc/types";
 import type { Messages } from "../i18n/messages";
 import type { SaveStatus } from "../components/StatusBar";
 
-const AUTOSAVE_MS = 1500;
+const DEFAULT_AUTOSAVE_MS = 1500;
 const PAGINATE_DEBOUNCE_MS = 120;
-const SNAPSHOT_INTERVAL_MS = 10 * 60 * 1000;
 
 export interface UseProjectSessionOptions {
   t: Messages;
+  autosavePolicy?: AutosavePolicy;
   onResetViewMode?: () => void;
   onToggleNavigator?: () => void;
 }
 
 export function useProjectSession({
   t,
+  autosavePolicy,
   onResetViewMode,
   onToggleNavigator,
 }: UseProjectSessionOptions) {
+  const autosaveEnabled = autosavePolicy?.enabled ?? true;
+  const autosaveDebounceMs = Math.max(
+    400,
+    Math.min(15000, autosavePolicy?.debounce_ms ?? DEFAULT_AUTOSAVE_MS)
+  );
+  const autoSnapshotMinutes = autosavePolicy?.auto_snapshot_interval_min ?? 10;
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [doc, setDoc] = useState<ScriptDocument | null>(null);
@@ -223,20 +248,43 @@ export function useProjectSession({
       }
 
       if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
-      autosaveTimerRef.current = window.setTimeout(() => {
-        void flushSave(false);
-      }, AUTOSAVE_MS);
+      if (autosaveEnabled) {
+        autosaveTimerRef.current = window.setTimeout(() => {
+          void flushSave(false);
+        }, autosaveDebounceMs);
+      }
     },
-    [flushSave, runSyncNow]
+    [autosaveDebounceMs, autosaveEnabled, flushSave, runSyncNow]
   );
 
   const handleBlocksChange = useCallback(
     (blocks: ScriptBlock[]) => {
-      if (docRef.current) {
-        docRef.current = { ...docRef.current, blocks };
+      const prevDoc = docRef.current;
+      let nextTags = prevDoc?.tags;
+      let tagsChanged = false;
+      if (prevDoc && prevDoc.tags && prevDoc.tags.length > 0) {
+        const prevTextById = new Map<string, string>();
+        for (const b of prevDoc.blocks) prevTextById.set(b.id, b.text);
+        let workingTags = prevDoc.tags;
+        const taggedBlockIds = new Set(workingTags.map((tg) => tg.block_id));
+        for (const b of blocks) {
+          if (taggedBlockIds.has(b.id) && prevTextById.get(b.id) !== b.text) {
+            workingTags = remapBlockTagsAfterEdit(workingTags, b.id, b.text);
+            tagsChanged = true;
+          }
+        }
+        if (tagsChanged) nextTags = workingTags;
       }
-      setDoc((prev) => (prev ? { ...prev, blocks } : prev));
-      scheduleSyncAndSave(blocks);
+
+      if (prevDoc) {
+        docRef.current = tagsChanged
+          ? { ...prevDoc, blocks, tags: nextTags }
+          : { ...prevDoc, blocks };
+      }
+      setDoc((prev) =>
+        prev ? (tagsChanged ? { ...prev, blocks, tags: nextTags } : { ...prev, blocks }) : prev
+      );
+      scheduleSyncAndSave(blocks, tagsChanged ? { tags: nextTags } : undefined);
     },
     [scheduleSyncAndSave]
   );
@@ -264,6 +312,21 @@ export function useProjectSession({
         script_direction: patch.script_direction ?? prev.script_direction,
         template_id: patch.template_id ?? prev.template_id,
         custom_template: nextCustomTemplate,
+        notes: patch.notes ?? prev.notes,
+        revisions: patch.revisions ?? prev.revisions,
+        active_revision_id:
+          patch.active_revision_id !== undefined
+            ? patch.active_revision_id
+            : prev.active_revision_id,
+        scenes_locked:
+          patch.scenes_locked !== undefined ? patch.scenes_locked : prev.scenes_locked,
+        tags: patch.tags !== undefined ? patch.tags : prev.tags,
+        tag_categories:
+          patch.tag_categories !== undefined ? patch.tag_categories : prev.tag_categories,
+        continuation_config:
+          patch.continuation_config !== undefined
+            ? patch.continuation_config
+            : prev.continuation_config,
       };
       docRef.current = next;
       const resolved = resolveEffectiveTemplate(next, templatesRef.current);
@@ -369,21 +432,22 @@ export function useProjectSession({
       dirtyRef.current = next.dirty;
       setSaveStatus(next.dirty ? "unsaved" : "saved");
       if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
-      autosaveTimerRef.current = window.setTimeout(() => {
-        void flushSave(false);
-      }, AUTOSAVE_MS);
+      if (autosaveEnabled) {
+        autosaveTimerRef.current = window.setTimeout(() => {
+          void flushSave(false);
+        }, autosaveDebounceMs);
+      }
     },
-    [flushSave]
+    [autosaveDebounceMs, autosaveEnabled, flushSave]
   );
 
-  // Flush autosave on window blur / beforeunload & create 10-min snapshots
-  // Note: Ctrl+B is reserved for Bold text; Scene Navigator toggle uses Ctrl+\.
+  // Flush autosave on window blur / beforeunload & create periodic snapshots
   useEffect(() => {
     const onBlur = () => {
-      if (dirtyRef.current) void flushSave(false);
+      if (autosaveEnabled && dirtyRef.current) void flushSave(false);
     };
     const onBeforeUnload = () => {
-      if (dirtyRef.current) void flushSave(false);
+      if (autosaveEnabled && dirtyRef.current) void flushSave(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -393,31 +457,31 @@ export function useProjectSession({
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         void flushSave(true);
-      } else if (onToggleNavigator && mod && (e.key === "\\" || e.code === "Backslash")) {
-        e.preventDefault();
-        onToggleNavigator();
       }
     };
     window.addEventListener("blur", onBlur);
     window.addEventListener("beforeunload", onBeforeUnload);
     window.addEventListener("keydown", onKeyDown);
 
-    const snapId = window.setInterval(async () => {
-      try {
-        await ipc.createSnapshot("پشتیبان خودکار");
-        showToast(t.snapshotCreated);
-      } catch {
-        // Ignore transient background snapshot error.
-      }
-    }, SNAPSHOT_INTERVAL_MS);
+    const snapId =
+      autoSnapshotMinutes > 0
+        ? window.setInterval(async () => {
+            try {
+              await ipc.createSnapshot("پشتیبان خودکار");
+              showToast(t.snapshotCreated);
+            } catch {
+              // Ignore transient background snapshot error.
+            }
+          }, autoSnapshotMinutes * 60 * 1000)
+        : null;
 
     return () => {
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("beforeunload", onBeforeUnload);
       window.removeEventListener("keydown", onKeyDown);
-      window.clearInterval(snapId);
+      if (snapId !== null) window.clearInterval(snapId);
     };
-  }, [flushSave, onToggleNavigator, showToast, t.snapshotCreated]);
+  }, [autoSnapshotMinutes, autosaveEnabled, flushSave, onToggleNavigator, showToast, t.snapshotCreated]);
 
   const handleNewProject = useCallback(
     async (template: ProjectTemplate, templateId?: string | null) => {
@@ -600,15 +664,17 @@ export function useProjectSession({
         setSaveStatus(next.dirty ? "unsaved" : "saved");
         setErrorMsg(null);
         if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
-        autosaveTimerRef.current = window.setTimeout(() => {
-          void flushSave(false);
-        }, AUTOSAVE_MS);
+        if (autosaveEnabled) {
+          autosaveTimerRef.current = window.setTimeout(() => {
+            void flushSave(false);
+          }, autosaveDebounceMs);
+        }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
         throw err;
       }
     },
-    [flushSave]
+    [autosaveDebounceMs, autosaveEnabled, flushSave]
   );
 
   const handleSendBeatToScene = useCallback(
@@ -618,14 +684,16 @@ export function useProjectSession({
         applyProjectState(next);
         showToast(t.beatSentToast);
         if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
-        autosaveTimerRef.current = window.setTimeout(() => {
-          void flushSave(false);
-        }, AUTOSAVE_MS);
+        if (autosaveEnabled) {
+          autosaveTimerRef.current = window.setTimeout(() => {
+            void flushSave(false);
+          }, autosaveDebounceMs);
+        }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
       }
     },
-    [applyProjectState, flushSave, showToast, t.beatSentToast]
+    [applyProjectState, autosaveDebounceMs, autosaveEnabled, flushSave, showToast, t.beatSentToast]
   );
 
   const handleSaveTitlePage = useCallback(
@@ -666,6 +734,297 @@ export function useProjectSession({
       setErrorMsg(null);
     },
     [applyProjectState, onResetViewMode]
+  );
+
+  const handleUpdateNotes = useCallback(
+    (notes: ScriptNote[]) => {
+      handleMetaChange({ notes });
+    },
+    [handleMetaChange]
+  );
+
+  const handleUpdateRevisions = useCallback(
+    (revisions: RevisionSet[], activeRevisionId: string | null) => {
+      handleMetaChange({ revisions, active_revision_id: activeRevisionId });
+    },
+    [handleMetaChange]
+  );
+
+  const handleClearRevisionMarks = useCallback(() => {
+    const current = docRef.current;
+    if (!current) return;
+    const nextBlocks = current.blocks.map((b) =>
+      b.revision_id ? { ...b, revision_id: null } : b
+    );
+    const next: ScriptDocument = { ...current, blocks: nextBlocks };
+    docRef.current = next;
+    setDoc(next);
+    setDocVersion((v) => v + 1);
+    scheduleSyncAndSave(nextBlocks, undefined, true);
+  }, [scheduleSyncAndSave]);
+
+  const handleToggleSceneLock = useCallback(() => {
+    const current = docRef.current;
+    if (!current) return;
+    const nextLocked = !current.scenes_locked;
+    const numbered = assignLockedSceneNumbers(
+      current.blocks,
+      nextLocked,
+      current.script_direction ?? "rtl"
+    );
+    const next: ScriptDocument = {
+      ...current,
+      scenes_locked: nextLocked,
+      blocks: numbered,
+    };
+    docRef.current = next;
+    setDoc(next);
+    setDocVersion((v) => v + 1);
+    scheduleSyncAndSave(numbered, { scenes_locked: nextLocked }, true);
+  }, [scheduleSyncAndSave]);
+
+  const handleToggleOmitScene = useCallback(
+    (activeBlockId: string | null) => {
+      const current = docRef.current;
+      if (!current) return;
+      let targetSceneIdx = -1;
+      if (activeBlockId) {
+        const activeIdx = current.blocks.findIndex((b) => b.id === activeBlockId);
+        for (let i = activeIdx >= 0 ? activeIdx : 0; i >= 0; i -= 1) {
+          if (current.blocks[i]?.kind === "scene_heading") {
+            targetSceneIdx = i;
+            break;
+          }
+        }
+      }
+      if (targetSceneIdx === -1) {
+        targetSceneIdx = current.blocks.findIndex((b) => b.kind === "scene_heading");
+      }
+      if (targetSceneIdx === -1) return;
+
+      const nextBlocks = current.blocks.map((b, i) =>
+        i === targetSceneIdx ? { ...b, omitted: !b.omitted } : b
+      );
+      const next: ScriptDocument = { ...current, blocks: nextBlocks };
+      docRef.current = next;
+      setDoc(next);
+      setDocVersion((v) => v + 1);
+      scheduleSyncAndSave(nextBlocks, undefined, true);
+    },
+    [scheduleSyncAndSave]
+  );
+
+  const commitBlocksTransform = useCallback(
+    (nextBlocks: ScriptBlock[], bumpVersion = true, immediate = true) => {
+      const current = docRef.current;
+      if (!current) return;
+      const next: ScriptDocument = { ...current, blocks: nextBlocks };
+      docRef.current = next;
+      setDoc(next);
+      if (bumpVersion) setDocVersion((v) => v + 1);
+      scheduleSyncAndSave(nextBlocks, undefined, immediate);
+    },
+    [scheduleSyncAndSave]
+  );
+
+  const handleStoreAlternate = useCallback(
+    (blockId: string | null) => {
+      const current = docRef.current;
+      if (!current || !blockId) return;
+      const nextBlocks = current.blocks.map((b) =>
+        b.id === blockId ? addBlockAlternate(b) : b
+      );
+      commitBlocksTransform(nextBlocks, true, true);
+    },
+    [commitBlocksTransform]
+  );
+
+  const handleCycleAlternate = useCallback(
+    (blockId: string, delta: 1 | -1) => {
+      const current = docRef.current;
+      if (!current) return;
+      const nextBlocks = current.blocks.map((b) =>
+        b.id === blockId ? cycleBlockAlternate(b, delta) : b
+      );
+      commitBlocksTransform(nextBlocks, true, true);
+    },
+    [commitBlocksTransform]
+  );
+
+  const handleRemoveAlternate = useCallback(
+    (blockId: string) => {
+      const current = docRef.current;
+      if (!current) return;
+      const nextBlocks = current.blocks.map((b) =>
+        b.id === blockId ? removeActiveAlternate(b) : b
+      );
+      commitBlocksTransform(nextBlocks, true, true);
+    },
+    [commitBlocksTransform]
+  );
+
+  const handleSetBlockCheat = useCallback(
+    (blockId: string | null, deltaOrReset: -1 | 0 | 1) => {
+      const current = docRef.current;
+      if (!current || !blockId) return;
+      const nextBlocks = current.blocks.map((b) => {
+        if (b.id !== blockId) return b;
+        const nextLevel =
+          deltaOrReset === 0 ? 0 : clampCheatLevel((b.cheat_level ?? 0) + deltaOrReset);
+        return { ...b, cheat_level: nextLevel === 0 ? null : nextLevel };
+      });
+      commitBlocksTransform(nextBlocks, true, true);
+    },
+    [commitBlocksTransform]
+  );
+
+  const handleToggleBookmark = useCallback(
+    (blockId: string | null, customLabel?: string) => {
+      const current = docRef.current;
+      if (!current || !blockId) return;
+      const nextBlocks = current.blocks.map((b) => {
+        if (b.id !== blockId) return b;
+        if (customLabel !== undefined) {
+          const clean = customLabel.trim();
+          return { ...b, bookmark_label: clean || null };
+        }
+        if (b.bookmark_label && b.bookmark_label.trim()) {
+          return { ...b, bookmark_label: null };
+        }
+        const fallback = b.text.trim().slice(0, 36) || "نشانک";
+        return { ...b, bookmark_label: fallback };
+      });
+      commitBlocksTransform(nextBlocks, true, true);
+    },
+    [commitBlocksTransform]
+  );
+
+  const handleUpdateBlockText = useCallback(
+    (blockId: string, nextText: string) => {
+      const current = docRef.current;
+      if (!current) return;
+      const updateOne = (b: ScriptBlock): ScriptBlock => {
+        if (b.id !== blockId) return b;
+        const { takes, activeIndex } = getBlockAlternates(b);
+        const updatedAlternates =
+          takes.length > 1
+            ? takes.map((take, idx) => (idx === activeIndex ? nextText : take))
+            : b.alternates;
+        return {
+          ...b,
+          text: nextText,
+          spans: null,
+          alternates: updatedAlternates ?? null,
+        };
+      };
+      const nextBlocks = current.blocks.map((b) => {
+        if (b.id === blockId) return updateOne(b);
+        if (b.kind === "dual_dialogue" && b.dual_columns) {
+          return {
+            ...b,
+            dual_columns: [
+              b.dual_columns[0].map(updateOne),
+              b.dual_columns[1].map(updateOne),
+            ] as [ScriptBlock[], ScriptBlock[]],
+          };
+        }
+        return b;
+      });
+      commitBlocksTransform(nextBlocks, true, false);
+    },
+    [commitBlocksTransform]
+  );
+
+  const handleUpdateTags = useCallback(
+    (tags: ProductionTag[]) => {
+      handleMetaChange({ tags });
+    },
+    [handleMetaChange]
+  );
+
+  const handleAddTag = useCallback(
+    (tag: Omit<ProductionTag, "id">) => {
+      const current = docRef.current;
+      if (!current) return;
+      const existing = current.tags ?? [];
+      const dup = existing.some(
+        (tItem) =>
+          tItem.block_id === tag.block_id &&
+          tItem.category_id === tag.category_id &&
+          tItem.start_char === tag.start_char &&
+          tItem.end_char === tag.end_char
+      );
+      if (dup) return;
+      handleMetaChange({
+        tags: [...existing, { ...tag, id: generateId("tag") }],
+      });
+    },
+    [handleMetaChange]
+  );
+
+  const handleTagAllOccurrences = useCallback(
+    (categoryId: string, phrase: string) => {
+      const current = docRef.current;
+      if (!current) return;
+      const nextTags = tagAllOccurrences(
+        current.blocks,
+        categoryId,
+        phrase,
+        current.tags ?? []
+      );
+      handleMetaChange({ tags: nextTags });
+    },
+    [handleMetaChange]
+  );
+
+  const handleRemoveTag = useCallback(
+    (tagId: string) => {
+      const current = docRef.current;
+      if (!current) return;
+      handleMetaChange({
+        tags: (current.tags ?? []).filter((tItem) => tItem.id !== tagId),
+      });
+    },
+    [handleMetaChange]
+  );
+
+  const handleUpdateTagCategories = useCallback(
+    (tag_categories: TagCategory[]) => {
+      handleMetaChange({ tag_categories });
+    },
+    [handleMetaChange]
+  );
+
+  const handleUpdateContinuationConfig = useCallback(
+    (continuation_config: ContinuationConfig) => {
+      handleMetaChange({ continuation_config });
+    },
+    [handleMetaChange]
+  );
+
+  const handleApplyFormatFix = useCallback(
+    (issue: FormatIssue) => {
+      const current = docRef.current;
+      if (!current) return;
+      const nextBlocks = applyFormatIssueFix(current.blocks, issue);
+      commitBlocksTransform(nextBlocks, true, true);
+    },
+    [commitBlocksTransform]
+  );
+
+  const handleApplyAllFormatFixes = useCallback(
+    (issues: FormatIssue[]) => {
+      const current = docRef.current;
+      if (!current) return;
+      let nextBlocks = current.blocks;
+      for (const issue of issues) {
+        if (issue.auto_fixable) {
+          nextBlocks = applyFormatIssueFix(nextBlocks, issue);
+        }
+      }
+      commitBlocksTransform(nextBlocks, true, true);
+    },
+    [commitBlocksTransform]
   );
 
   return {
@@ -713,5 +1072,24 @@ export function useProjectSession({
     handleSyncWatermark,
     handleRestoreSnapshotState,
     handleImportState,
+    handleUpdateNotes,
+    handleUpdateRevisions,
+    handleClearRevisionMarks,
+    handleToggleSceneLock,
+    handleToggleOmitScene,
+    handleStoreAlternate,
+    handleCycleAlternate,
+    handleRemoveAlternate,
+    handleSetBlockCheat,
+    handleToggleBookmark,
+    handleUpdateBlockText,
+    handleUpdateTags,
+    handleAddTag,
+    handleTagAllOccurrences,
+    handleRemoveTag,
+    handleUpdateTagCategories,
+    handleUpdateContinuationConfig,
+    handleApplyFormatFix,
+    handleApplyAllFormatFixes,
   };
 }
