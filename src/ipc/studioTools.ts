@@ -688,7 +688,7 @@ export function runFormatAssistant(doc: ScriptDocument): FormatLintReport {
       }
     }
 
-    // Rule 4: Persian typography hygiene (Arabic ي/ك/ى, double spaces, double ZWNJ)
+    // Rule 4: Persian typography hygiene (Arabic U+064A/U+0643/U+0649, double spaces, double ZWNJ)
     if (/[\u064A\u0649\u0643\u06C0]| {2,}|\u200C{2,}/.test(b.text)) {
       const cleaned = b.text
         .replace(/[\u064A\u0649]/g, "ی")
@@ -704,7 +704,7 @@ export function runFormatAssistant(doc: ScriptDocument): FormatLintReport {
         scene_label: currentSceneLabel,
         title_fa: "نیاز به بهداشت متن فارسی",
         title_en: "Persian typography hygiene issue",
-        detail_fa: "وجود «ي/ك» عربی، فاصله تکراری یا نیم‌فاصله مضاعف در این بند.",
+        detail_fa: "وجود «ی/ک» عربی، فاصله تکراری یا نیم‌فاصله مضاعف در این بند.",
         detail_en: "Contains Arabic yeh/kaf, duplicate spaces, or repeated ZWNJ.",
         auto_fixable: true,
         suggested_text: cleaned,

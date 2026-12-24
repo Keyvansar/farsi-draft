@@ -308,9 +308,19 @@
   color: var(--color-text-primary);
 }
 
+.navigator-header-end {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .navigator-count {
   font-size: 0.76rem;
   color: var(--color-text-secondary);
+}
+
+.navigator-header .navigator-close-btn {
+  display: none;
 }
 
 .navigator-filter-wrap {
@@ -1968,6 +1978,10 @@
     max-inline-size: 360px;
   }
 
+  .navigator-header .navigator-close-btn {
+    display: inline-flex;
+  }
+
   .canvas-scroller {
     padding-inline: var(--space-3);
     padding-block: var(--space-3);
@@ -2006,16 +2020,35 @@
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
+    padding-inline: var(--space-2);
+    gap: var(--space-1);
+    mask-image: linear-gradient(
+      90deg,
+      transparent 0,
+      black 8px,
+      black calc(100% - 16px),
+      transparent 100%
+    );
   }
 
   .top-menu-bar::-webkit-scrollbar {
     display: none;
   }
 
+  .top-menu-bar .menu-trigger {
+    padding-inline: var(--space-2);
+    font-size: 0.78rem;
+  }
+
   .menu-bar-menus,
   .menu-bar-utilities {
     flex-wrap: nowrap;
     flex-shrink: 0;
+  }
+
+  .top-toolbar .toolbar-group {
+    max-inline-size: 100%;
+    flex-wrap: wrap;
   }
 
   .tool-btn,
@@ -2746,29 +2779,6 @@
 @media (max-width: 839px) {
   .settings-styles-layout {
     grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 599px) {
-  .top-menu-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .top-menu-bar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .menu-bar-menus,
-  .menu-bar-utilities {
-    flex-wrap: nowrap;
-    flex-shrink: 0;
-  }
-
-  .top-toolbar .toolbar-group {
-    max-inline-size: 100%;
-    flex-wrap: wrap;
   }
 }
 

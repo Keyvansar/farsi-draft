@@ -156,9 +156,16 @@ pub fn compute_analytics(doc: &ScriptDocument) -> ScriptAnalytics {
     let mut loc_counts: HashMap<String, usize> = HashMap::new();
     let mut char_map: HashMap<String, CharAcc> = HashMap::new();
     let mut active_speaker: Option<String> = None;
+    let mut in_omitted_scene = false;
 
     for block in &doc.blocks {
         if block.kind == ElementKind::SceneHeading {
+            if block.omitted {
+                in_omitted_scene = true;
+                active_speaker = None;
+                continue;
+            }
+            in_omitted_scene = false;
             total_scenes += 1;
             let scene_idx = total_scenes - 1;
             let (intro, loc, time) = parse_scene_heading_parts(&block.text);
@@ -182,6 +189,9 @@ pub fn compute_analytics(doc: &ScriptDocument) -> ScriptAnalytics {
             }
             active_speaker = None;
             let _ = scene_idx;
+            continue;
+        }
+        if block.omitted || in_omitted_scene || block.kind == ElementKind::GhostBeat {
             continue;
         }
         let current_scene = total_scenes.saturating_sub(1);
@@ -282,12 +292,7 @@ mod tests {
             id: id.into(),
             kind,
             text: text.into(),
-            scene_number: None,
-            synopsis: None,
-            color_tag: None,
-            dual_columns: None,
-            dir: None,
-            spans: None,
+            ..Default::default()
         }
     }
 
@@ -301,21 +306,13 @@ mod tests {
             watermark_text: None,
             title_page: TitlePage {
                 title: "فیلم".into(),
-                subtitle: None,
                 author: "سارا".into(),
-                adaptor_or_translator: None,
-                contact: None,
-                draft_date: None,
-                copyright_note: None,
-                cast_list: None,
-                notes: None,
+                ..Default::default()
             },
             blocks,
-            beats: vec![],
-            custom_smart_type: vec![],
             script_direction: ScriptDirection::Rtl,
             template_id: "final_draft_rtl_block".into(),
-            custom_template: None,
+            ..Default::default()
         }
     }
 
@@ -364,6 +361,7 @@ mod tests {
                 ))),
                 dir: None,
                 spans: None,
+                ..Default::default()
             },
         ]);
         let a = compute_analytics(&doc);
@@ -407,5 +405,24 @@ mod tests {
         assert!(a.total_pages >= 1);
         assert!(a.page_eighths_whole > 0 || a.page_eighths_rem > 0);
         assert!(!a.formatted_page_eighths_fa.is_empty());
+    }
+
+    #[test]
+    fn ghost_beats_and_omitted_scenes_are_excluded_from_timing() {
+        let mut omitted_scene = blk("s2", ElementKind::SceneHeading, "خارجی. خیابان - شب");
+        omitted_scene.omitted = true;
+        let doc = doc_with(vec![
+            blk("s1", ElementKind::SceneHeading, "داخلی. اتاق - روز"),
+            blk("g1", ElementKind::GhostBeat, "یادداشت ساختاری غیرچاپی با چند کلمه اضافه"),
+            blk("a1", ElementKind::Action, "یک دو سه"),
+            omitted_scene,
+            blk("c_om", ElementKind::Character, "رضا"),
+            blk("d_om", ElementKind::Dialogue, "این دیالوگ نباید شمارش شود."),
+        ]);
+        let a = compute_analytics(&doc);
+        assert_eq!(a.total_scenes, 1);
+        assert_eq!(a.action_words, 3);
+        assert_eq!(a.dialogue_words, 0);
+        assert!(a.characters.is_empty());
     }
 }

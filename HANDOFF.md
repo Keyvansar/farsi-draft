@@ -1,53 +1,58 @@
 # Handoff — Farsi Draft (`فارسی‌درفت`)
-*Updated: 2026-12-23 22:16*
+*Updated: 2026-12-24 02:50*
 
 ## 1. Current Goal
-Build **Farsi Draft (`فارسی‌درفت`)**, a bilingual (`fa` RTL default / `en` LTR) screenwriting (`فیلمنامه`) and stage-playwriting (`نمایشنامه`) desktop app in Rust (`Tauri v2`) + ProseMirror/TipTap + React 19 + embedded Typst PDF. **Phases 0–6 are complete and verified**, with a standalone Windows release binary built for manual testing and revision feedback.
+Build **Farsi Draft (`فارسی‌درفت`)**, a bilingual (`fa` RTL default / `en` LTR) screenwriting (`فیلمنامه`) and stage-playwriting (`نمایشنامه`) desktop app in Rust (`Tauri v2`) + ProseMirror/TipTap + React 19 + embedded Typst PDF. **Phases 0–7 are implemented** — including the full 8-capability Studio Expansion (`v3` schema) across both the React/TypeScript workbench and the Rust (`farsi-draft-core` + `src-tauri`) desktop backend.
 
-## 2. Completed & Verified (Phases 0–6)
-- **Toolchain:** `rustc 1.100.1`, `cargo 1.100.1` (`stable-x86_64-pc-windows-msvc`), VS 2022 Build Tools `17.14.47`, Windows 11 SDK `10.0.26100.0`, `node v24.16.0`, `pnpm 11.22.0`, Playwright `1.66.1` (`chromium-1260`).
-- **Release Binary (standalone, `--no-bundle`):**
-  - `target/release/farsi-draft.exe` — `53,027,840 bytes` (`50.57 MB`), includes direct `typst = "=0.15.1"` + `typst-pdf = "=0.15.1"` + `ttf-parser = "0.25"` OS font loading, bundled `rusqlite`, and offline OFL fonts (`Vazirmatn`, `Parastoo`, `IBM Plex Sans`).
-  - Multi-resolution Archival Manuscript icons in `src-tauri/icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, 4-entry `icon.ico`).
-- **Phase 6 Features & Fixes:**
-  - **Independent Script Direction + Per-Block Multilingual Direction:** `script_direction` (`rtl`/`ltr`) stored on `ScriptDocument` (SQLite schema `v2`) decouples play text direction from UI language switches (`فارسی` ↔ `English`). Per-block `dir` (`auto`/`rtl`/`ltr`, `Ctrl+Shift+A/R/L`) flips multilingual turns (`گیتا` RTL / `Lars` LTR) dynamically in live WYSIWYG, Typst PDF, and `.docx`.
-  - **Farsi Input Field RTL Fix:** Added `resolveTextDirection(text, fallbackDir)` in `src/ipc/persianLocal.ts` and replaced every raw `dir="auto"` across `SceneNavigator`, `TitlePageModal`, `SnapshotsModal`, `ExportModal`, `IndexCardsView`, `BeatBoardView`, `FindReplaceBar`, `SettingsModal`, and `SmartTypeModal` (`0` remaining `dir="auto"` or Arabic `ي`/`ك`/`ى`).
-  - **Full Application Menu Bar & Editor Context Menu:** Added ARIA `TopMenuBar` (`8` RTL-mirrored menus: File, Edit, View, Insert, Format, Document, Tools, Help), `FindReplaceBar` (`Ctrl+F`/`Ctrl+H`, Persian `ی`/`ک`-tolerant), `SmartTypeModal`, `ShortcutsModal` (`F1`), Title Page Cast List & Notes, and right-click editor context menu. Moved Scene Navigator toggle to `Ctrl+\` so `Ctrl+B` toggles Bold.
-  - **Inline Formatting & Auto Inline Parentheticals:** Added ProseMirror marks (`bold` `Ctrl+B`, `italic` `Ctrl+I`, `underline` `Ctrl+U`, `highlight` `Ctrl+Shift+M`, `inlineParenthetical` `Ctrl+Shift+P`). Typing `(...)` inside Dialogue automatically marks it as a smaller italic inline parenthetical in a discrete `closeHistory` step so a single `Ctrl+Z` reverts styling only.
-  - **4 Built-In Templates (`قالب`) + Custom Template System:**
-    1. `final_draft_rtl_block` — Modern Screenplay RTL (`Vazirmatn` + `IBM Plex Sans`, stacked block).
-    2. `iranian_classic_inline` — Iranian Classic / `خانه سینما` (`Parastoo` + `IBM Plex Sans`, `34 mm` speaker + `:`).
-    3. `moscow_stage_play` — **مسکو** (`B Lotus`, regular speaker, no colon, italic `9.5 pt` / `2 cm` indent Stage Direction, italic `9.5 pt` inline parenthetical).
-    4. `documentary_multilingual` — **The Documentary** (`B Lotus` Farsi + `Calibri` Latin, bold speaker, no colon, `per_block_auto_dir: true`, italic `9.5 pt` / `2 cm` Stage Direction, italic `9 pt` inline parenthetical).
-  - **4-Tab Settings Modal (`Ctrl+,`):** Element Styles (10 elements, bundled + OS fonts like `B Lotus`/`B Nazanin`/`Calibri`, size, B/I/U, align, `cm`/`mm` indents, spacing, line height, live bilingual preview), Page & Layout, Templates (CRUD, duplicate, rename, delete, `.fdtpl.json` import/export), and Persian & Writing. Custom templates persist in `%APPDATA%/ir.farsidraft.desktop/templates.json` and embed inside `.fdrst`.
-- **Observed Passing Phase 6 Gates:**
-  - `cargo test --workspace --quiet` → exited `0`, `0` warnings (**`56` `farsi-draft-core` + `9` `src-tauri` = `65 passed; 0 failed`**).
-  - `audit-ui.mjs src --tokens src/styles/tokens.dtcg.json` → **`Audit PASSED | Files: 34 | P0: 0 | P1: 0 | P2: 0`**.
-  - `pnpm build` → exited `0`, `0` chunk warnings (`index-DFuVhT2r.js`: `129.30 kB` / `36.40 kB` gzip; `SettingsModal`: `23.23 kB` lazy; `react-vendor`: `223.05 kB`; `tiptap-vendor`: `275.01 kB`; `index.css`: `53.06 kB`).
-  - `pnpm test:e2e` (Playwright + `@axe-core/playwright` WCAG 2.2 AA) → **`14 passed (25.4s)`**.
-  - `pnpm tauri build --no-bundle` → exited `0` (`Finished release profile [optimized] in 5m 38s`).
+## 2. Completed & Verified (Phases 0–7)
+- **Toolchain (Windows desktop workstation):** `rustc 1.100.1`, `cargo 1.100.1` (`stable-x86_64-pc-windows-msvc`), VS 2022 Build Tools `17.14.47`, Windows 11 SDK `10.0.26100.0`, `node v24.16.0`, `pnpm 11.22.0`, Playwright `1.66.1` (`chromium-1260`).
+- **Phase 6 Baseline (previously built & verified on Windows):**
+  - `target/release/farsi-draft.exe` (`50.57 MB`) with direct `typst = "=0.15.1"` + `typst-pdf = "=0.15.1"`, `ttf-parser`, bundled `rusqlite`, offline OFL fonts (`Vazirmatn`, `Parastoo`, `IBM Plex Sans`), `65` passing Rust tests, `14` passing Playwright/Axe tests, and `0` bilingual audit issues.
+  - Independent `script_direction`, per-block `dir`, Farsi RTL inputs, `TopMenuBar`, `FindReplaceBar`, inline formatting + auto inline parentheticals, 4 built-in templates (`final_draft_rtl_block`, `iranian_classic_inline`, `moscow_stage_play`, `documentary_multilingual`), and custom templates.
+- **Phase 7 — Studio Expansion v3 (Frontend + Rust Desktop Core Parity):**
+  - **8 Studio Capabilities (React 19 + TipTap + TypeScript):**
+    1. **Inline Alternates (`نسخه‌های جایگزین`)**: Any block type supports storing/cycling alternate takes (`Ctrl+Alt+A`) via compact margin cycler widget without breaking ProseMirror history.
+    2. **Dialogue Tuner (`تنظیم‌کننده لحن دیالوگ`)**: Dedicated drawer isolating one character's cues across the script with inline editing synced straight back to the script.
+    3. **Split-Screen Workspace (`Ctrl+Alt+S`) & Collapsible Story Map (`Ctrl+Shift+Y`)**: Dual resizable editor/reference panes plus top proportional act/scene pacing bar with color tags, omission hatch, and instant jump.
+    4. **Non-Printing Ghost Beats (`ضرب‌آهنگ شبح`, `Ctrl+8`) & Script Bookmarks (`Ctrl+Alt+B`)**: Zero-pagination-height story beats excluded from timing & formal exports (with optional rehearsal PDF toggle) plus bookmark rail in `SceneNavigator`.
+    5. **Mode-Aware Production Tagging & Breakdown Reports**: Dual Theater (`نور`, `صدا`, `آکسسوار`, `لباس`, `دکور`, `حرکت/میزانسن`, `موسیقی`) and Film (`بازیگر`, `آکسسوار`, `لباس`, `گریم`, `دکور/لوکیشن`, `جلوه‌های ویژه`, `صدا`, `وسیله نقلیه`) department presets switched by `script_mode`, inline tagging in Studio Inspector, and `BreakdownReportModal` with CSV/Markdown/Print export.
+    6. **Per-Block Cheat Tightening & Custom Continuations**: Compact spacing cheat levels (`0..2`) and customizable bilingual `(ادامه دارد)` / `(ادامه)` continuation labels in Settings -> Page & Layout.
+    7. **Batch Recipient Watermarks**: Multi-recipient PDF export mode generating one uniquely watermarked copy per recipient with sanitized filename slugs.
+    8. **Format Assistant (`Ctrl+Alt+F`)**: Automated script linting & one-click safe fixes for spacing, orphans, empty headings, and Persian typography consistency.
+  - **Full Rust Desktop Core v3 Parity (`crates/farsi-draft-core` + `src-tauri`):**
+    - `model.rs`: Added `ScriptNote`, `RevisionSet`, `ScriptTag`, `TagCategory`, `ContinuationConfig`, `ElementKind::GhostBeat`, `alternates`/`active_alternate_index`/`cheat_level`/`bookmark_label`/`omitted`/`revision_id`, `Default` impls, and `ScriptDocument::continuation_labels()`.
+    - `storage.rs`: Bumped `SCHEMA_VERSION` to `3` with idempotent `v2 -> v3` `ALTER TABLE` migration for `project_meta` & `script_blocks`, parameterized SQL, structured row loaders (`LoadedMetaRow` / `LoadedBlockRow`), and `v3` round-trip unit test.
+    - `settings.rs`, `analytics.rs`, `pagination.rs`: Added `story_map_open`, `split_pane_mode`, `split_ratio`, 5 new default shortcuts; excluded `GhostBeat` & omitted scenes from timing metrics; zero-height `GhostBeat` spans & custom continuation labels in pagination.
+    - `codecs/{pdf_typst,docx,fdx,fountain,markdown}.rs` & `templates/script.typ`: Exhaustive `ElementKind::GhostBeat` arms, rehearsal-copy `include_ghost_beats` PDF styling, `export_batch_watermarked_pdfs` helper, and lossless Fountain/Markdown ghost-beat round-trips.
+    - `src-tauri/src/commands.rs`: Extended `DocumentMetaPatch` with `deserialize_double_option` for explicit JSON `null` clears on optional fields, plus safe `export_batch_watermarked_pdfs` IPC command with `sanitize_filename_slug` + `validate_path`.
+    - `e2e/farsi-draft.spec.ts`: Expanded to `16` Playwright + `@axe-core/playwright` WCAG 2.2 AA E2E tests covering Rewrite Craft & Production Suite workflows.
+- **Verified in Web/Node Container (Rust `cargo` runs on Windows workstation):**
+  - Frontend pure-logic unit tests (`npx --yes tsx --test tests/*.test.ts`) → passing.
+  - TypeScript strict check (`npx tsc --noEmit`) & Vite production build (`npm run build`) → passing cleanly.
+  - Live browser verification in headless Chromium (desktop `1440x900` + mobile `390x844`) → 0 console errors, 0 overflow.
 
 ## 3. Key Files & Symbols
-- `crates/farsi-draft-core/src/{fonts,model,persian,smart_type,pagination,analytics,storage}.rs`
+- `crates/farsi-draft-core/src/{fonts,model,settings,persian,smart_type,pagination,analytics,storage}.rs`
 - `crates/farsi-draft-core/src/codecs/{pdf_typst,fdx,fountain,docx,markdown}.rs`, `crates/farsi-draft-core/templates/script.typ`
 - `src-tauri/src/{templates,commands,lib}.rs`, `src-tauri/tauri.conf.json`, `src-tauri/icons/`
-- `src/ipc/{types,persianLocal,templates,starters,browserFallback,client}.ts`
+- `src/ipc/{types,persianLocal,templates,starters,browserFallback,client,studioFeatures,formatAssistant}.ts`
 - `src/hooks/useProjectSession.ts`, `src/i18n/messages.ts`
 - `src/editor/{schema,KeymapStateMachineExtension,PersianInputExtension,SmartTypePopover,PaginatedCanvasLayout,ScriptEditor}.{ts,tsx}`
-- `src/components/{StudioDialog,TopMenuBar,TopToolbar,FindReplaceBar,SceneNavigator,StatusBar,IndexCardsView,BeatBoardView,AnalyticsModal,TitlePageModal,ExportModal,SnapshotsModal,SettingsModal,SmartTypeModal,ShortcutsModal}.tsx`
-- `src/styles/{tokens.dtcg.json,tokens.css,workbench.css}`, `e2e/farsi-draft.spec.ts`
+- `src/components/{StudioDialog,TopMenuBar,TopToolbar,StoryMapBar,FindReplaceBar,SceneNavigator,StudioInspector,DialogueTunerDrawer,StatusBar,IndexCardsView,BeatBoardView,AnalyticsModal,BreakdownReportModal,FormatAssistantModal,CommandPaletteModal,TitlePageModal,ExportModal,SnapshotsModal,SettingsModal,SmartTypeModal,ShortcutsModal}.tsx`
+- `src/styles/{tokens.dtcg.json,tokens.css,workbench.css}`, `tests/*.test.ts`, `e2e/farsi-draft.spec.ts`
 
 ## 4. Open Issues / Blockers
-- None. Windows installer bundling (NSIS/WiX) deferred until after user testing of the standalone `.exe`.
+- **Pending Windows Rust compile/test pass:** Container environment has no `rustc`/`cargo`; run `cargo test --workspace --quiet` and `pnpm tauri build --no-bundle` on Windows to compile and verify the new v3 Rust core & Tauri IPC changes.
 
-## 5. Run / Test Commands
+## 5. Run / Test Commands (Windows)
 Prepend Cargo bin in fresh PowerShell sessions: `$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"`
-- Launch release binary: `.\target\release\farsi-draft.exe`
 - Rust workspace tests: `cargo test --workspace --quiet`
+- Frontend unit tests: `npx --yes tsx --test tests/*.test.ts`
 - Bilingual UI audit: `node "C:/Users/keyva/.gemini/config/skills/building-bilingual-ui/scripts/audit-ui.mjs" src --tokens src/styles/tokens.dtcg.json`
 - Frontend build: `pnpm build`
 - E2E + Axe suite: `pnpm test:e2e`
 - Rebuild release binary: `pnpm tauri build --no-bundle`
+- Launch release binary: `.\target\release\farsi-draft.exe`
 
 ## 6. Immediate Next Step
-Test `.\target\release\farsi-draft.exe` manually (UI language vs play direction, Farsi input fields, `TopMenuBar`, **مسکو** & **The Documentary** templates, auto inline parenthetical `(...)` + `Ctrl+Z`, custom `قالب` & `B Nazanin` Stage Direction style, Typst PDF & `.docx` exports with system fonts) and share any bugs or revisions.
+Run `cargo test --workspace --quiet`, `pnpm test:e2e`, and `pnpm tauri build --no-bundle` on Windows to verify the `v3` Rust core, SQLite `v2 -> v3` migration, batch watermarked Typst PDF export, and all 16 Playwright/Axe E2E specs end-to-end.

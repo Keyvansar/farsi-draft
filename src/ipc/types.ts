@@ -244,7 +244,7 @@ export interface ScriptDocument {
   active_revision_id?: string | null;
   scenes_locked?: boolean;
   tags?: ProductionTag[];
-  tag_categories?: TagCategory[];
+  tag_categories?: TagCategory[] | null;
   continuation_config?: ContinuationConfig | null;
 }
 
@@ -372,7 +372,7 @@ export interface DocumentMetaPatch {
   active_revision_id?: string | null;
   scenes_locked?: boolean;
   tags?: ProductionTag[];
-  tag_categories?: TagCategory[];
+  tag_categories?: TagCategory[] | null;
   continuation_config?: ContinuationConfig | null;
 }
 

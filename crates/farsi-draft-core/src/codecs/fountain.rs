@@ -227,6 +227,10 @@ pub fn export_fountain(doc: &ScriptDocument) -> String {
                 out.push(format!("[[نما: {}]]", block.text));
                 i += 1;
             }
+            ElementKind::GhostBeat => {
+                out.push(format!("[[ضرباهنگ: {}]]", block.text));
+                i += 1;
+            }
         }
     }
 
@@ -238,12 +242,7 @@ fn new_block(kind: ElementKind, text: String) -> ScriptBlock {
         id: Uuid::new_v4().to_string(),
         kind,
         text,
-        scene_number: None,
-        synopsis: None,
-        color_tag: None,
-        dual_columns: None,
-        dir: None,
-        spans: None,
+        ..Default::default()
     }
 }
 
@@ -427,6 +426,15 @@ pub fn import_fountain(input: &str) -> Result<ScriptDocument, CodecError> {
                     last_dialogue_start = None;
                     continue;
                 }
+                if let Some(gb) = trimmed
+                    .strip_prefix("ضرباهنگ:")
+                    .or_else(|| trimmed.strip_prefix("Beat:"))
+                    .or_else(|| trimmed.strip_prefix("beat:"))
+                {
+                    blocks.push(new_block(ElementKind::GhostBeat, gb.trim().to_string()));
+                    last_dialogue_start = None;
+                    continue;
+                }
             }
         }
 
@@ -482,12 +490,8 @@ pub fn import_fountain(input: &str) -> Result<ScriptDocument, CodecError> {
                         id: Uuid::new_v4().to_string(),
                         kind: ElementKind::DualDialogue,
                         text: String::new(),
-                        scene_number: None,
-                        synopsis: None,
-                        color_tag: None,
                         dual_columns: Some(Box::new((prev_col, group))),
-                        dir: None,
-                        spans: None,
+                        ..Default::default()
                     });
                     continue;
                 }
@@ -510,14 +514,11 @@ pub fn import_fountain(input: &str) -> Result<ScriptDocument, CodecError> {
         layout_style: LayoutStyle::FinalDraftRtlBlock,
         font_preset: "vazirmatn".into(),
         paper_size: PaperSize::A4,
-        watermark_text: None,
         title_page,
         blocks,
-        beats: Vec::new(),
-        custom_smart_type: Vec::new(),
         script_direction: crate::model::ScriptDirection::Rtl,
         template_id: "final_draft_rtl_block".into(),
-        custom_template: None,
+        ..Default::default()
     })
 }
 
@@ -601,7 +602,6 @@ CUT TO:
             layout_style: LayoutStyle::FinalDraftRtlBlock,
             font_preset: "vazirmatn".into(),
             paper_size: PaperSize::A4,
-            watermark_text: None,
             title_page: TitlePage {
                 title: "سفر شب".into(),
                 subtitle: Some("نمایشنامه".into()),
@@ -610,8 +610,7 @@ CUT TO:
                 contact: Some("a@b.ir".into()),
                 draft_date: Some("۱۴۰۵/۱۰/۰۱".into()),
                 copyright_note: Some("© ۱۴۰۵".into()),
-                cast_list: None,
-                notes: None,
+                ..Default::default()
             },
             blocks: vec![
                 new_block(ElementKind::ActHeading, "پرده دوم".into()),
@@ -621,22 +620,18 @@ CUT TO:
                     text: "خارجی. خیابان ولیعصر - شب".into(),
                     scene_number: Some("۲".into()),
                     synopsis: Some("تعقیب".into()),
-                    color_tag: None,
-                    dual_columns: None,
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 },
+                new_block(ElementKind::GhostBeat, "ریتم سریع‌تر شود".into()),
                 new_block(ElementKind::Shot, "نمای باز خیابان".into()),
                 new_block(ElementKind::Action, "باران می‌بارد.".into()),
                 new_block(ElementKind::Character, "سارا".into()),
                 new_block(ElementKind::Dialogue, "بیا زیر چتر.".into()),
                 new_block(ElementKind::Transition, "محو در سیاهی.".into()),
             ],
-            beats: vec![],
-            custom_smart_type: vec![],
             script_direction: crate::model::ScriptDirection::Rtl,
             template_id: "final_draft_rtl_block".into(),
-            custom_template: None,
+            ..Default::default()
         };
 
         let exported = export_fountain(&doc);

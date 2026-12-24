@@ -172,6 +172,7 @@ fn kind_key(kind: ElementKind) -> &'static str {
         ElementKind::StageDirection => "stage_direction",
         ElementKind::Transition => "transition",
         ElementKind::Shot => "shot",
+        ElementKind::GhostBeat => "ghost_beat",
     }
 }
 
@@ -349,7 +350,24 @@ pub fn export_pdf_with_options(
     opts: PdfExportOptions,
 ) -> Result<Vec<u8>, CodecError> {
     let tpl = doc.effective_template();
-    let pagination = paginate_document(doc);
+    let ghost_beat_ids: HashSet<&str> = doc
+        .blocks
+        .iter()
+        .filter(|b| b.kind == ElementKind::GhostBeat)
+        .map(|b| b.id.as_str())
+        .collect();
+
+    let pagination = if opts.include_ghost_beats && !ghost_beat_ids.is_empty() {
+        let mut printable = doc.clone();
+        for blk in &mut printable.blocks {
+            if blk.kind == ElementKind::GhostBeat {
+                blk.kind = ElementKind::StageDirection;
+            }
+        }
+        paginate_document(&printable)
+    } else {
+        paginate_document(doc)
+    };
 
     let block_map: HashMap<&str, &ScriptBlock> =
         doc.blocks.iter().map(|b| (b.id.as_str(), b)).collect();
@@ -373,12 +391,19 @@ pub fn export_pdf_with_options(
         let mut items_val = Vec::with_capacity(page.items.len());
         for item in &page.items {
             let source = block_map.get(item.block_id.as_str()).copied();
+            let effective_kind = if opts.include_ghost_beats
+                && ghost_beat_ids.contains(item.block_id.as_str())
+            {
+                ElementKind::GhostBeat
+            } else {
+                item.kind
+            };
             let dir = match source {
                 Some(b) => doc.resolve_block_dir(b, &tpl).as_str(),
                 None => doc.script_direction.as_str(),
             };
             let scene_number = if opts.include_scene_numbers
-                && item.kind == ElementKind::SceneHeading
+                && effective_kind == ElementKind::SceneHeading
             {
                 source
                     .and_then(|b| b.scene_number.as_deref())
@@ -387,7 +412,7 @@ pub fn export_pdf_with_options(
             } else {
                 String::new()
             };
-            let (dual_col_start, dual_col_end) = if item.kind == ElementKind::DualDialogue {
+            let (dual_col_start, dual_col_end) = if effective_kind == ElementKind::DualDialogue {
                 if let Some(cols) = source.and_then(|b| b.dual_columns.as_deref()) {
                     (
                         map_dual_column(doc, &tpl, &cols.0),
@@ -409,7 +434,7 @@ pub fn export_pdf_with_options(
             };
 
             let mut item_dict = Dict::new();
-            dict_insert(&mut item_dict, "kind", kind_key(item.kind).to_string());
+            dict_insert(&mut item_dict, "kind", kind_key(effective_kind).to_string());
             dict_insert(&mut item_dict, "text", item.text.clone());
             dict_insert(&mut item_dict, "dir", dir.to_string());
             dict_insert(&mut item_dict, "scene_number", scene_number);
@@ -562,6 +587,39 @@ pub fn export_pdf_with_options(
     })
 }
 
+/// Renders one uniquely watermarked PDF per non-empty recipient in `opts.batch_recipients`.
+pub fn export_batch_watermarked_pdfs(
+    doc: &ScriptDocument,
+    opts: &PdfExportOptions,
+) -> Result<Vec<(String, Vec<u8>)>, CodecError> {
+    let base_watermark = doc
+        .watermark_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut results = Vec::new();
+    for raw_recipient in &opts.batch_recipients {
+        let recipient = raw_recipient.trim();
+        if recipient.is_empty() {
+            continue;
+        }
+        let mut copy = doc.clone();
+        copy.watermark_text = Some(match base_watermark {
+            Some(base) => format!("{base} — {recipient}"),
+            None => recipient.to_string(),
+        });
+        let single_opts = PdfExportOptions {
+            include_title_page: opts.include_title_page,
+            include_scene_numbers: opts.include_scene_numbers,
+            include_ghost_beats: opts.include_ghost_beats,
+            batch_recipients: Vec::new(),
+        };
+        let bytes = export_pdf_with_options(&copy, single_opts)?;
+        results.push((recipient.to_string(), bytes));
+    }
+    Ok(results)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -575,12 +633,7 @@ mod tests {
             id: id.into(),
             kind,
             text: text.into(),
-            scene_number: None,
-            synopsis: None,
-            color_tag: None,
-            dual_columns: None,
-            dir: None,
-            spans: None,
+            ..Default::default()
         }
     }
 
@@ -591,17 +644,10 @@ mod tests {
             layout_style: style,
             font_preset: font.into(),
             paper_size: paper,
-            watermark_text: None,
             title_page: TitlePage {
                 title: "فارسی‌درفت".into(),
-                subtitle: None,
                 author: "سارا مرادی".into(),
-                adaptor_or_translator: None,
-                contact: None,
-                draft_date: None,
-                copyright_note: None,
-                cast_list: None,
-                notes: None,
+                ..Default::default()
             },
             blocks: vec![
                 ScriptBlock {
@@ -609,11 +655,7 @@ mod tests {
                     kind: ElementKind::SceneHeading,
                     text: "داخلی. آپارتمان سارا - شب".into(),
                     scene_number: Some("۱".into()),
-                    synopsis: None,
-                    color_tag: None,
-                    dual_columns: None,
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 },
                 blk("a1", ElementKind::Action, "سارا کنار پنجره ایستاده است."),
                 blk("c1", ElementKind::Character, "سارا"),
@@ -621,11 +663,9 @@ mod tests {
                 blk("d1", ElementKind::Dialogue, "باید حقیقت را بگویم."),
                 blk("t1", ElementKind::Transition, "برش به:"),
             ],
-            beats: vec![],
-            custom_smart_type: vec![],
             script_direction: ScriptDirection::Rtl,
             template_id: default_template_id_for_layout(style).into(),
-            custom_template: None,
+            ..Default::default()
         }
     }
 
@@ -668,6 +708,7 @@ mod tests {
             ))),
             dir: None,
             spans: None,
+            ..Default::default()
         });
 
         let bytes = export_pdf(&doc).expect("classic stage play pdf should succeed");
@@ -787,5 +828,37 @@ mod tests {
         let bytes = export_pdf(&doc).expect("multilingual pdf export should succeed");
         assert!(bytes.starts_with(b"%PDF-1."));
         assert!(bytes.len() > 5_000, "got {} bytes", bytes.len());
+    }
+
+    #[test]
+    fn ghost_beat_and_batch_recipient_watermark_pdfs_render() {
+        let mut doc = base_doc(LayoutStyle::FinalDraftRtlBlock, PaperSize::A4, "vazirmatn");
+        doc.blocks.insert(
+            1,
+            blk("gb1", ElementKind::GhostBeat, "یادداشت ساختاری غیرچاپی"),
+        );
+
+        let with_beats = export_pdf_with_options(
+            &doc,
+            PdfExportOptions {
+                include_ghost_beats: true,
+                ..Default::default()
+            },
+        )
+        .expect("pdf with ghost beats");
+        assert!(with_beats.starts_with(b"%PDF-1."));
+
+        let batch = export_batch_watermarked_pdfs(
+            &doc,
+            &PdfExportOptions {
+                batch_recipients: vec!["تهیه‌کننده".into(), "کارگردان".into()],
+                ..Default::default()
+            },
+        )
+        .expect("batch watermarked pdfs");
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0].0, "تهیه‌کننده");
+        assert!(batch[0].1.starts_with(b"%PDF-1."));
+        assert!(batch[1].1.starts_with(b"%PDF-1."));
     }
 }

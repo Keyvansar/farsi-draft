@@ -97,12 +97,7 @@ fn new_block(kind: ElementKind, text: String) -> ScriptBlock {
         id: Uuid::new_v4().to_string(),
         kind,
         text,
-        scene_number: None,
-        synopsis: None,
-        color_tag: None,
-        dual_columns: None,
-        dir: None,
-        spans: None,
+        ..Default::default()
     }
 }
 
@@ -177,6 +172,7 @@ pub fn export_markdown(doc: &ScriptDocument) -> String {
                 }
             }
             ElementKind::StageDirection => format!("> [میزانسن] {}", block.text),
+            ElementKind::GhostBeat => format!("> [ضرباهنگ] {}", block.text),
             ElementKind::Transition => format!("> *{}*", block.text),
             ElementKind::Dialogue | ElementKind::Action => block.text.clone(),
             ElementKind::DualDialogue => {
@@ -295,15 +291,11 @@ pub fn import_markdown(input: &str) -> Result<ScriptDocument, CodecError> {
                         id: Uuid::new_v4().to_string(),
                         kind: ElementKind::DualDialogue,
                         text: String::new(),
-                        scene_number: None,
-                        synopsis: None,
-                        color_tag: None,
                         dual_columns: Some(Box::new((
                             parse_dual_col(&cells[0]),
                             parse_dual_col(&cells[1]),
                         ))),
-                        dir: None,
-                        spans: None,
+                        ..Default::default()
                     });
                     expect_dialogue = false;
                     continue;
@@ -363,6 +355,12 @@ pub fn import_markdown(input: &str) -> Result<ScriptDocument, CodecError> {
             if let Some(sd) = q.strip_prefix("[میزانسن]") {
                 blocks.push(new_block(ElementKind::StageDirection, sd.trim().to_string()));
                 expect_dialogue = false;
+            } else if let Some(gb) = q
+                .strip_prefix("[ضرباهنگ]")
+                .or_else(|| q.strip_prefix("[Beat]"))
+            {
+                blocks.push(new_block(ElementKind::GhostBeat, gb.trim().to_string()));
+                expect_dialogue = false;
             } else if let Some(tr) = q.strip_prefix('*').and_then(|s| s.strip_suffix('*')) {
                 blocks.push(new_block(ElementKind::Transition, tr.to_string()));
                 expect_dialogue = false;
@@ -392,14 +390,11 @@ pub fn import_markdown(input: &str) -> Result<ScriptDocument, CodecError> {
         layout_style,
         font_preset,
         paper_size,
-        watermark_text: None,
         title_page,
         blocks,
-        beats: Vec::new(),
-        custom_smart_type: Vec::new(),
         script_direction: crate::model::ScriptDirection::Rtl,
         template_id: crate::model::default_template_id_for_layout(layout_style).to_string(),
-        custom_template: None,
+        ..Default::default()
     })
 }
 
@@ -415,7 +410,6 @@ mod tests {
             layout_style: LayoutStyle::IranianClassicInline,
             font_preset: "parastoo".into(),
             paper_size: PaperSize::Letter,
-            watermark_text: None,
             title_page: TitlePage {
                 title: "شب «کافه نادری»".into(),
                 subtitle: Some("دو پرده".into()),
@@ -424,8 +418,7 @@ mod tests {
                 contact: Some("a@b.ir".into()),
                 draft_date: Some("۱۴۰۵/۱۰/۰۱".into()),
                 copyright_note: Some("© ۱۴۰۵".into()),
-                cast_list: None,
-                notes: None,
+                ..Default::default()
             },
             blocks: vec![
                 new_block(ElementKind::ActHeading, "پرده اول".into()),
@@ -435,11 +428,9 @@ mod tests {
                     text: "داخلی. کافه نادری - شب".into(),
                     scene_number: Some("۱".into()),
                     synopsis: Some("آغاز دیدار".into()),
-                    color_tag: None,
-                    dual_columns: None,
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 },
+                new_block(ElementKind::GhostBeat, "مکث کوتاه پیش از ورود".into()),
                 new_block(ElementKind::Shot, "نمای نزدیک در".into()),
                 new_block(ElementKind::Action, "نور آرام می‌تابد.".into()),
                 new_block(ElementKind::Character, "سارا".into()),
@@ -451,9 +442,6 @@ mod tests {
                     id: "d1".into(),
                     kind: ElementKind::DualDialogue,
                     text: String::new(),
-                    scene_number: None,
-                    synopsis: None,
-                    color_tag: None,
                     dual_columns: Some(Box::new((
                         vec![
                             new_block(ElementKind::Character, "سارا".into()),
@@ -464,15 +452,12 @@ mod tests {
                             new_block(ElementKind::Dialogue, "صبر کن.".into()),
                         ],
                     ))),
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 },
             ],
-            beats: vec![],
-            custom_smart_type: vec![],
             script_direction: crate::model::ScriptDirection::Rtl,
             template_id: "iranian_classic_inline".into(),
-            custom_template: None,
+            ..Default::default()
         };
 
         let md = export_markdown(&doc);

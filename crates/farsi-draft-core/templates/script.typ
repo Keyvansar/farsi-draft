@@ -139,6 +139,25 @@
     block(above: 0.3em, below: 0.3em, width: 100%)[
       #align(center)[#emph(item.text)]
     ]
+  } else if k == "ghost_beat" {
+    block(
+      above: 0.35em,
+      below: 0.45em,
+      width: 100%,
+      inset: (x: 6pt, y: 4pt),
+      fill: luma(246),
+      stroke: if item_rtl { (right: 1.5pt + luma(160)) } else { (left: 1.5pt + luma(160)) },
+    )[
+      #set text(
+        lang: if item_rtl { "fa" } else { "en" },
+        region: if item_rtl { "IR" } else { "US" },
+        dir: if item_rtl { rtl } else { ltr },
+        size: 9.5pt,
+        style: "italic",
+        fill: luma(95),
+      )
+      #align(typo_align("start", item.dir))[#item.text]
+    ]
   } else {
     block(
       above: st.space_before_pt * 1pt,

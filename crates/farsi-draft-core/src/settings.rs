@@ -51,6 +51,32 @@ impl Default for AutosavePolicy {
     }
 }
 
+fn default_split_pane_mode() -> String {
+    "none".into()
+}
+
+fn default_split_ratio() -> u16 {
+    56
+}
+
+fn default_keybindings() -> BTreeMap<String, String> {
+    let mut keybindings = BTreeMap::new();
+    keybindings.insert("commandPalette".into(), "Ctrl+K".into());
+    keybindings.insert("findReplace".into(), "Ctrl+F".into());
+    keybindings.insert("toggleInspector".into(), "Ctrl+Shift+I".into());
+    keybindings.insert("addNote".into(), "Ctrl+Alt+N".into());
+    keybindings.insert("toggleTypewriter".into(), "Ctrl+Shift+T".into());
+    keybindings.insert("runHygiene".into(), "Ctrl+Shift+K".into());
+    keybindings.insert("openSettings".into(), "Ctrl+,".into());
+    keybindings.insert("quickPdf".into(), "Ctrl+P".into());
+    keybindings.insert("storeAlternate".into(), "Ctrl+Alt+A".into());
+    keybindings.insert("toggleBookmark".into(), "Ctrl+Alt+B".into());
+    keybindings.insert("toggleSplitPane".into(), "Ctrl+Alt+S".into());
+    keybindings.insert("toggleStoryMap".into(), "Ctrl+Shift+Y".into());
+    keybindings.insert("openFormatAssistant".into(), "Ctrl+Alt+F".into());
+    keybindings
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub schema_version: u32,
@@ -63,6 +89,12 @@ pub struct AppSettings {
     pub typewriter_scroll: bool,
     pub daily_word_goal: u32,
     pub default_sprint_minutes: u16,
+    #[serde(default)]
+    pub story_map_open: bool,
+    #[serde(default = "default_split_pane_mode")]
+    pub split_pane_mode: String,
+    #[serde(default = "default_split_ratio")]
+    pub split_ratio: u16,
     pub zwnj_lexicon: ZwnjLexiconConfig,
     pub autosave: AutosavePolicy,
     pub keybindings: BTreeMap<String, String>,
@@ -70,15 +102,6 @@ pub struct AppSettings {
 
 impl Default for AppSettings {
     fn default() -> Self {
-        let mut keybindings = BTreeMap::new();
-        keybindings.insert("commandPalette".into(), "Ctrl+K".into());
-        keybindings.insert("findReplace".into(), "Ctrl+F".into());
-        keybindings.insert("toggleInspector".into(), "Ctrl+Shift+I".into());
-        keybindings.insert("addNote".into(), "Ctrl+Alt+N".into());
-        keybindings.insert("toggleTypewriter".into(), "Ctrl+Shift+T".into());
-        keybindings.insert("runHygiene".into(), "Ctrl+Shift+K".into());
-        keybindings.insert("openSettings".into(), "Ctrl+,".into());
-        keybindings.insert("quickPdf".into(), "Ctrl+P".into());
         Self {
             schema_version: SETTINGS_SCHEMA_VERSION,
             locale: "fa".into(),
@@ -90,9 +113,12 @@ impl Default for AppSettings {
             typewriter_scroll: false,
             daily_word_goal: 1000,
             default_sprint_minutes: 25,
+            story_map_open: false,
+            split_pane_mode: default_split_pane_mode(),
+            split_ratio: default_split_ratio(),
             zwnj_lexicon: ZwnjLexiconConfig::default(),
             autosave: AutosavePolicy::default(),
-            keybindings,
+            keybindings: default_keybindings(),
         }
     }
 }
@@ -109,10 +135,20 @@ impl AppSettings {
         self.zoom_percent = self.zoom_percent.clamp(75, 150);
         self.daily_word_goal = self.daily_word_goal.clamp(100, 20_000);
         self.default_sprint_minutes = self.default_sprint_minutes.clamp(5, 120);
+        if !matches!(
+            self.split_pane_mode.as_str(),
+            "none" | "beat_board" | "index_cards"
+        ) {
+            self.split_pane_mode = default_split_pane_mode();
+        }
+        self.split_ratio = self.split_ratio.clamp(32, 68);
         self.autosave.debounce_ms = self.autosave.debounce_ms.clamp(150, 5000);
         self.autosave.auto_snapshot_interval_min =
             self.autosave.auto_snapshot_interval_min.clamp(0, 240);
         self.autosave.max_snapshots = self.autosave.max_snapshots.clamp(5, 200);
+        for (action, binding) in default_keybindings() {
+            self.keybindings.entry(action).or_insert(binding);
+        }
         self
     }
 

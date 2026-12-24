@@ -211,7 +211,7 @@ export const ipc = {
           path,
           pdf_options: pdfOptions ?? null,
         })
-      : getFallback().then((fb) => fb.exportDocument(format, path));
+      : getFallback().then((fb) => fb.exportDocument(format, path, pdfOptions ?? null));
   },
 
   importDocument(format: ImportFormat, path: string): Promise<ProjectStateDto> {

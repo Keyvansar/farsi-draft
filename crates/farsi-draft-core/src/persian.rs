@@ -405,33 +405,20 @@ mod tests {
                         id: "1l".into(),
                         kind: ElementKind::Dialogue,
                         text: "من مي روم به خانه ای".into(),
-                        scene_number: None,
-                        synopsis: None,
-                        color_tag: None,
-                        dual_columns: None,
-                        dir: None,
-                        spans: None,
+                        ..Default::default()
                     }],
                     vec![ScriptBlock {
                         id: "1r".into(),
                         kind: ElementKind::Dialogue,
                         text: "کتاب\u{200C}\u{200C}ها اینجا است".into(),
-                        scene_number: None,
-                        synopsis: None,
-                        color_tag: None,
-                        dual_columns: None,
-                        dir: None,
-                        spans: None,
+                        ..Default::default()
                     }],
                 ))),
-                dir: None,
-                spans: None,
+                ..Default::default()
             }],
-            beats: vec![],
-            custom_smart_type: vec![],
             script_direction: crate::model::ScriptDirection::Rtl,
             template_id: "final_draft_rtl_block".into(),
-            custom_template: None,
+            ..Default::default()
         };
 
         let report = clean_document_hygiene(&mut doc);

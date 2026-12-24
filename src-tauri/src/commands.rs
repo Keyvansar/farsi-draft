@@ -14,13 +14,16 @@ use farsi_draft_core::codecs::docx::{export_docx, import_docx};
 use farsi_draft_core::codecs::fdx::{export_fdx, import_fdx};
 use farsi_draft_core::codecs::fountain::{export_fountain, import_fountain};
 use farsi_draft_core::codecs::markdown::{export_markdown, import_markdown};
-use farsi_draft_core::codecs::pdf_typst::{export_pdf_with_options, PdfExportOptions};
+use farsi_draft_core::codecs::pdf_typst::{
+    export_batch_watermarked_pdfs, export_pdf_with_options, PdfExportOptions,
+};
 use farsi_draft_core::diff::{diff_blocks, DiffReport};
 use farsi_draft_core::fonts::{list_available_fonts, FontCatalogEntry};
 use farsi_draft_core::model::{
     blank_document, default_template_id_for_layout, new_id, starter_screenplay, starter_stage_play,
-    BeatCard, DialogueLayout, ElementKind, LayoutPreset, LayoutStyle, PaperSize, ScriptBlock,
-    ScriptDirection, ScriptDocument, ScriptMode, TemplateDefinition, TitlePage,
+    BeatCard, ContinuationConfig, DialogueLayout, ElementKind, LayoutPreset, LayoutStyle,
+    PaperSize, ProductionTag, RevisionSet, ScriptBlock, ScriptDirection, ScriptDocument,
+    ScriptMode, ScriptNote, TagCategory, TemplateDefinition, TitlePage,
 };
 use farsi_draft_core::pagination::{paginate_document, PaginationMap};
 use farsi_draft_core::persian::{
@@ -56,6 +59,14 @@ pub struct ProjectStateDto {
     pub dirty: bool,
 }
 
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DocumentMetaPatch {
     pub mode: Option<ScriptMode>,
@@ -63,11 +74,22 @@ pub struct DocumentMetaPatch {
     pub font_preset: Option<String>,
     pub paper_size: Option<PaperSize>,
     pub title_page: Option<TitlePage>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub watermark_text: Option<Option<String>>,
     pub custom_smart_type: Option<Vec<(String, String)>>,
     pub script_direction: Option<ScriptDirection>,
     pub template_id: Option<String>,
     pub custom_template: Option<TemplateDefinition>,
+    pub notes: Option<Vec<ScriptNote>>,
+    pub revisions: Option<Vec<RevisionSet>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub active_revision_id: Option<Option<String>>,
+    pub scenes_locked: Option<bool>,
+    pub tags: Option<Vec<ProductionTag>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub tag_categories: Option<Option<Vec<TagCategory>>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub continuation_config: Option<Option<ContinuationConfig>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -359,6 +381,27 @@ impl ProjectSession {
             if let Some(custom_smart_type) = patch.custom_smart_type {
                 self.document.custom_smart_type = custom_smart_type;
             }
+            if let Some(notes) = patch.notes {
+                self.document.notes = notes;
+            }
+            if let Some(revisions) = patch.revisions {
+                self.document.revisions = revisions;
+            }
+            if let Some(active_revision_id) = patch.active_revision_id {
+                self.document.active_revision_id = active_revision_id;
+            }
+            if let Some(scenes_locked) = patch.scenes_locked {
+                self.document.scenes_locked = scenes_locked;
+            }
+            if let Some(tags) = patch.tags {
+                self.document.tags = tags;
+            }
+            if let Some(tag_categories) = patch.tag_categories {
+                self.document.tag_categories = tag_categories;
+            }
+            if let Some(continuation_config) = patch.continuation_config {
+                self.document.continuation_config = continuation_config;
+            }
         }
         self.dirty = true;
         self.refresh_derived();
@@ -452,21 +495,14 @@ impl ProjectSession {
                         Some(beat.body.trim().to_string())
                     },
                     color_tag: Some(beat.color.clone()),
-                    dual_columns: None,
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 });
                 if !beat.body.trim().is_empty() {
                     self.document.blocks.push(ScriptBlock {
                         id: new_id(),
                         kind: ElementKind::Action,
                         text: beat.body.trim().to_string(),
-                        scene_number: None,
-                        synopsis: None,
-                        color_tag: None,
-                        dual_columns: None,
-                        dir: None,
-                        spans: None,
+                        ..Default::default()
                     });
                 }
                 self.refresh_derived();
@@ -564,9 +600,55 @@ impl ProjectSession {
             other => return Err(format!("unsupported export format: {other}")),
         };
         let path = validate_path(raw_path, allowed_exts)?;
+        if normalized_fmt == "pdf" {
+            let opts = pdf_options.unwrap_or_default();
+            let recipients: Vec<String> = opts
+                .batch_recipients
+                .iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !recipients.is_empty() {
+                let batch_opts = PdfExportOptions {
+                    batch_recipients: recipients,
+                    ..opts
+                };
+                let outputs = export_batch_watermarked_pdfs(&self.document, &batch_opts)
+                    .map_err(|e| e.to_string())?;
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("script");
+                let parent = path.parent().unwrap_or_else(|| Path::new(""));
+                let mut total_bytes = 0usize;
+                let mut first_path: Option<PathBuf> = None;
+                for (idx, (recipient, bytes)) in outputs.into_iter().enumerate() {
+                    let slug = sanitize_filename_slug(&recipient, idx + 1);
+                    let out_path = parent.join(format!("{stem}-{slug}.pdf"));
+                    validate_path(&out_path.to_string_lossy(), &["pdf"])?;
+                    write_bytes_safely(&out_path, &bytes)?;
+                    total_bytes += bytes.len();
+                    if first_path.is_none() {
+                        first_path = Some(out_path);
+                    }
+                }
+                return Ok(ExportResultDto {
+                    path: first_path
+                        .unwrap_or(path)
+                        .to_string_lossy()
+                        .to_string(),
+                    byte_len: total_bytes,
+                });
+            }
+            let bytes = export_pdf_with_options(&self.document, opts)
+                .map_err(|e| e.to_string())?;
+            write_bytes_safely(&path, &bytes)?;
+            return Ok(ExportResultDto {
+                path: path.to_string_lossy().to_string(),
+                byte_len: bytes.len(),
+            });
+        }
         let bytes: Vec<u8> = match normalized_fmt.as_str() {
-            "pdf" => export_pdf_with_options(&self.document, pdf_options.unwrap_or_default())
-                .map_err(|e| e.to_string())?,
             "fdx" => export_fdx(&self.document)
                 .map_err(|e| e.to_string())?
                 .into_bytes(),
@@ -704,6 +786,36 @@ fn ensure_existing_parent_dir(path: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn sanitize_filename_slug(raw: &str, fallback_index: usize) -> String {
+    let mut slug = String::new();
+    let mut prev_sep = false;
+    for ch in raw.trim().chars() {
+        let is_bad = ch.is_control()
+            || matches!(
+                ch,
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '.'
+            );
+        if is_bad || ch.is_whitespace() {
+            if !slug.is_empty() && !prev_sep {
+                slug.push('_');
+                prev_sep = true;
+            }
+        } else {
+            slug.push(ch);
+            prev_sep = false;
+            if slug.chars().count() >= 40 {
+                break;
+            }
+        }
+    }
+    let trimmed = slug.trim_matches('_');
+    if trimmed.is_empty() {
+        format!("copy-{fallback_index}")
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn write_bytes_safely(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -992,12 +1104,7 @@ mod tests {
             id: "dirty-1".into(),
             kind: ElementKind::Dialogue,
             text: "كافه مي روم \"سلام\" يار".into(),
-            scene_number: None,
-            synopsis: None,
-            color_tag: None,
-            dual_columns: None,
-            dir: None,
-            spans: None,
+            ..Default::default()
         });
         let sync = session.sync_blocks_and_paginate(
             blocks,
@@ -1258,5 +1365,45 @@ mod tests {
 
         let chars = session.query_smart_type(SmartTypeCategory::Character, "ف", 0, Some(5));
         assert!(chars.iter().any(|c| c == "فرهاد"));
+    }
+
+    #[test]
+    fn meta_patch_persists_v3_studio_metadata_and_sanitizes_batch_pdf_slugs() {
+        let mut session = ProjectSession::new();
+        let blocks = session.document.blocks.clone();
+        let patch_json = r#"{
+            "scenes_locked": true,
+            "active_revision_id": "rev-1",
+            "continuation_config": {
+                "more_label_fa": "(بقیه)",
+                "contd_label_fa": "(ادامه)",
+                "more_label_en": "(MORE)",
+                "contd_label_en": "(CONT'D)",
+                "auto_contd_after_action": true,
+                "show_scene_continued": false
+            }
+        }"#;
+        let patch: DocumentMetaPatch =
+            serde_json::from_str(patch_json).expect("deserialize v3 meta patch");
+        session.sync_blocks_and_paginate(blocks.clone(), Some(patch));
+        assert!(session.document.scenes_locked);
+        assert_eq!(session.document.active_revision_id.as_deref(), Some("rev-1"));
+        assert_eq!(
+            session
+                .document
+                .continuation_config
+                .as_ref()
+                .unwrap()
+                .more_label_fa,
+            "(بقیه)"
+        );
+
+        let clear_patch: DocumentMetaPatch =
+            serde_json::from_str(r#"{"active_revision_id": null}"#).expect("clear patch");
+        session.sync_blocks_and_paginate(blocks, Some(clear_patch));
+        assert_eq!(session.document.active_revision_id, None);
+
+        assert_eq!(sanitize_filename_slug("../../etc/passwd", 1), "etc_passwd");
+        assert_eq!(sanitize_filename_slug("...", 2), "copy-2");
     }
 }

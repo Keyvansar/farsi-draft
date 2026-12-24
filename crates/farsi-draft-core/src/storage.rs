@@ -1,4 +1,4 @@
-//! Portable single-file `.fdrst` SQLite persistence with v1->v2 migration, FIFO snapshots, and pre-restore safety.
+//! Portable single-file `.fdrst` SQLite persistence with v1->v2->v3 migration, FIFO snapshots, and pre-restore safety.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -13,7 +13,7 @@ use crate::model::{
     ScriptBlock, ScriptDirection, ScriptDocument, ScriptMode, TitlePage,
 };
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 pub const MAX_SNAPSHOTS: usize = 50;
 
 #[derive(Debug, thiserror::Error)]
@@ -129,6 +129,36 @@ impl ProjectStore {
             self.conn
                 .execute_batch("ALTER TABLE project_meta ADD COLUMN notes TEXT;")?;
         }
+        if !meta_cols.contains("notes_json") {
+            self.conn
+                .execute_batch("ALTER TABLE project_meta ADD COLUMN notes_json TEXT;")?;
+        }
+        if !meta_cols.contains("revisions_json") {
+            self.conn
+                .execute_batch("ALTER TABLE project_meta ADD COLUMN revisions_json TEXT;")?;
+        }
+        if !meta_cols.contains("active_revision_id") {
+            self.conn
+                .execute_batch("ALTER TABLE project_meta ADD COLUMN active_revision_id TEXT;")?;
+        }
+        if !meta_cols.contains("scenes_locked") {
+            self.conn.execute_batch(
+                "ALTER TABLE project_meta ADD COLUMN scenes_locked INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
+        if !meta_cols.contains("tags_json") {
+            self.conn
+                .execute_batch("ALTER TABLE project_meta ADD COLUMN tags_json TEXT;")?;
+        }
+        if !meta_cols.contains("tag_categories_json") {
+            self.conn
+                .execute_batch("ALTER TABLE project_meta ADD COLUMN tag_categories_json TEXT;")?;
+        }
+        if !meta_cols.contains("continuation_config_json") {
+            self.conn.execute_batch(
+                "ALTER TABLE project_meta ADD COLUMN continuation_config_json TEXT;",
+            )?;
+        }
 
         let block_cols = self.table_columns("script_blocks")?;
         if !block_cols.contains("dir") {
@@ -138,6 +168,32 @@ impl ProjectStore {
         if !block_cols.contains("spans_json") {
             self.conn
                 .execute_batch("ALTER TABLE script_blocks ADD COLUMN spans_json TEXT;")?;
+        }
+        if !block_cols.contains("omitted") {
+            self.conn.execute_batch(
+                "ALTER TABLE script_blocks ADD COLUMN omitted INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
+        if !block_cols.contains("revision_id") {
+            self.conn
+                .execute_batch("ALTER TABLE script_blocks ADD COLUMN revision_id TEXT;")?;
+        }
+        if !block_cols.contains("alternates_json") {
+            self.conn
+                .execute_batch("ALTER TABLE script_blocks ADD COLUMN alternates_json TEXT;")?;
+        }
+        if !block_cols.contains("active_alternate_index") {
+            self.conn.execute_batch(
+                "ALTER TABLE script_blocks ADD COLUMN active_alternate_index INTEGER;",
+            )?;
+        }
+        if !block_cols.contains("cheat_level") {
+            self.conn
+                .execute_batch("ALTER TABLE script_blocks ADD COLUMN cheat_level INTEGER;")?;
+        }
+        if !block_cols.contains("bookmark_label") {
+            self.conn
+                .execute_batch("ALTER TABLE script_blocks ADD COLUMN bookmark_label TEXT;")?;
         }
 
         self.conn.execute(
@@ -182,7 +238,14 @@ impl ProjectStore {
                  template_id TEXT NOT NULL DEFAULT 'final_draft_rtl_block',
                  template_json TEXT,
                  cast_list TEXT,
-                 notes TEXT
+                 notes TEXT,
+                 notes_json TEXT,
+                 revisions_json TEXT,
+                 active_revision_id TEXT,
+                 scenes_locked INTEGER NOT NULL DEFAULT 0,
+                 tags_json TEXT,
+                 tag_categories_json TEXT,
+                 continuation_config_json TEXT
              );
 
              CREATE TABLE IF NOT EXISTS script_blocks (
@@ -195,7 +258,13 @@ impl ProjectStore {
                  color_tag TEXT,
                  dual_json TEXT,
                  dir TEXT,
-                 spans_json TEXT
+                 spans_json TEXT,
+                 omitted INTEGER NOT NULL DEFAULT 0,
+                 revision_id TEXT,
+                 alternates_json TEXT,
+                 active_alternate_index INTEGER,
+                 cheat_level INTEGER,
+                 bookmark_label TEXT
              );
 
              CREATE TABLE IF NOT EXISTS beat_cards (
@@ -317,18 +386,47 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
+    let notes_json = if doc.notes.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(&doc.notes)?)
+    };
+    let revisions_json = if doc.revisions.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(&doc.revisions)?)
+    };
+    let tags_json = if doc.tags.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(&doc.tags)?)
+    };
+    let tag_categories_json = doc
+        .tag_categories
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    let continuation_config_json = doc
+        .continuation_config
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
 
     tx.execute(
         "INSERT INTO project_meta (
              id, schema_version, doc_id, mode, layout_style, font_preset, paper_size,
              watermark_text, title, subtitle, author, adaptor_or_translator, contact,
              draft_date, copyright_note, updated_at_utc,
-             script_direction, template_id, template_json, cast_list, notes
+             script_direction, template_id, template_json, cast_list, notes,
+             notes_json, revisions_json, active_revision_id, scenes_locked,
+             tags_json, tag_categories_json, continuation_config_json
          ) VALUES (
              1, ?1, ?2, ?3, ?4, ?5, ?6,
              ?7, ?8, ?9, ?10, ?11, ?12,
              ?13, ?14, ?15,
-             ?16, ?17, ?18, ?19, ?20
+             ?16, ?17, ?18, ?19, ?20,
+             ?21, ?22, ?23, ?24,
+             ?25, ?26, ?27
          )
          ON CONFLICT(id) DO UPDATE SET
              schema_version = excluded.schema_version,
@@ -350,7 +448,14 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
              template_id = excluded.template_id,
              template_json = excluded.template_json,
              cast_list = excluded.cast_list,
-             notes = excluded.notes",
+             notes = excluded.notes,
+             notes_json = excluded.notes_json,
+             revisions_json = excluded.revisions_json,
+             active_revision_id = excluded.active_revision_id,
+             scenes_locked = excluded.scenes_locked,
+             tags_json = excluded.tags_json,
+             tag_categories_json = excluded.tag_categories_json,
+             continuation_config_json = excluded.continuation_config_json",
         params![
             SCHEMA_VERSION,
             doc.id,
@@ -372,6 +477,13 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
             template_json,
             doc.title_page.cast_list,
             doc.title_page.notes,
+            notes_json,
+            revisions_json,
+            doc.active_revision_id,
+            i64::from(doc.scenes_locked),
+            tags_json,
+            tag_categories_json,
+            continuation_config_json,
         ],
     )?;
 
@@ -385,8 +497,9 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
         let mut stmt = tx.prepare(
             "INSERT INTO script_blocks (
                  position, id, kind, text, scene_number, synopsis, color_tag, dual_json,
-                 dir, spans_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 dir, spans_json, omitted, revision_id, alternates_json,
+                 active_alternate_index, cheat_level, bookmark_label
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT(position) DO UPDATE SET
                  id = excluded.id,
                  kind = excluded.kind,
@@ -396,7 +509,13 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
                  color_tag = excluded.color_tag,
                  dual_json = excluded.dual_json,
                  dir = excluded.dir,
-                 spans_json = excluded.spans_json
+                 spans_json = excluded.spans_json,
+                 omitted = excluded.omitted,
+                 revision_id = excluded.revision_id,
+                 alternates_json = excluded.alternates_json,
+                 active_alternate_index = excluded.active_alternate_index,
+                 cheat_level = excluded.cheat_level,
+                 bookmark_label = excluded.bookmark_label
              WHERE
                  script_blocks.id IS NOT excluded.id OR
                  script_blocks.kind IS NOT excluded.kind OR
@@ -406,7 +525,13 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
                  script_blocks.color_tag IS NOT excluded.color_tag OR
                  script_blocks.dual_json IS NOT excluded.dual_json OR
                  script_blocks.dir IS NOT excluded.dir OR
-                 script_blocks.spans_json IS NOT excluded.spans_json",
+                 script_blocks.spans_json IS NOT excluded.spans_json OR
+                 script_blocks.omitted IS NOT excluded.omitted OR
+                 script_blocks.revision_id IS NOT excluded.revision_id OR
+                 script_blocks.alternates_json IS NOT excluded.alternates_json OR
+                 script_blocks.active_alternate_index IS NOT excluded.active_alternate_index OR
+                 script_blocks.cheat_level IS NOT excluded.cheat_level OR
+                 script_blocks.bookmark_label IS NOT excluded.bookmark_label",
         )?;
         for (pos, block) in doc.blocks.iter().enumerate() {
             let dual_json = block
@@ -420,6 +545,13 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
                 .as_ref()
                 .map(serde_json::to_string)
                 .transpose()?;
+            let alternates_json = block
+                .alternates
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?;
+            let active_alt_i64 = block.active_alternate_index.map(|idx| idx as i64);
+            let cheat_level_i64 = block.cheat_level.map(i64::from);
             stmt.execute(params![
                 pos as i64,
                 block.id,
@@ -431,6 +563,12 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
                 dual_json,
                 dir_str,
                 spans_json,
+                i64::from(block.omitted),
+                block.revision_id,
+                alternates_json,
+                active_alt_i64,
+                cheat_level_i64,
+                block.bookmark_label,
             ])?;
         }
     }
@@ -471,25 +609,64 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
     Ok(())
 }
 
+struct LoadedMetaRow {
+    doc_id: String,
+    mode_s: String,
+    layout_s: String,
+    font_preset: String,
+    paper_s: String,
+    watermark_text: Option<String>,
+    title_page: TitlePage,
+    dir_s: String,
+    template_id: String,
+    template_json: Option<String>,
+    notes_json: Option<String>,
+    revisions_json: Option<String>,
+    active_revision_id: Option<String>,
+    scenes_locked: bool,
+    tags_json: Option<String>,
+    tag_categories_json: Option<String>,
+    continuation_config_json: Option<String>,
+}
+
+struct LoadedBlockRow {
+    id: String,
+    kind_s: String,
+    text: String,
+    scene_number: Option<String>,
+    synopsis: Option<String>,
+    color_tag: Option<String>,
+    dual_json: Option<String>,
+    block_dir_s: Option<String>,
+    spans_json: Option<String>,
+    omitted: bool,
+    revision_id: Option<String>,
+    alternates_json: Option<String>,
+    active_alternate_index: Option<i64>,
+    cheat_level: Option<i64>,
+    bookmark_label: Option<String>,
+}
+
 fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageError> {
     let meta = conn
         .query_row(
             "SELECT doc_id, mode, layout_style, font_preset, paper_size, watermark_text,
                     title, subtitle, author, adaptor_or_translator, contact, draft_date,
                     copyright_note, script_direction, template_id, template_json,
-                    cast_list, notes
+                    cast_list, notes, notes_json, revisions_json, active_revision_id,
+                    scenes_locked, tags_json, tag_categories_json, continuation_config_json
              FROM project_meta
              WHERE id = 1",
             [],
             |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    TitlePage {
+                Ok(LoadedMetaRow {
+                    doc_id: row.get(0)?,
+                    mode_s: row.get(1)?,
+                    layout_s: row.get(2)?,
+                    font_preset: row.get(3)?,
+                    paper_s: row.get(4)?,
+                    watermark_text: row.get(5)?,
+                    title_page: TitlePage {
                         title: row.get(6)?,
                         subtitle: row.get(7)?,
                         author: row.get(8)?,
@@ -500,43 +677,68 @@ fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageErr
                         cast_list: row.get(16)?,
                         notes: row.get(17)?,
                     },
-                    row.get::<_, String>(13)?,
-                    row.get::<_, String>(14)?,
-                    row.get::<_, Option<String>>(15)?,
-                ))
+                    dir_s: row.get(13)?,
+                    template_id: row.get(14)?,
+                    template_json: row.get(15)?,
+                    notes_json: row.get(18)?,
+                    revisions_json: row.get(19)?,
+                    active_revision_id: row.get(20)?,
+                    scenes_locked: row.get::<_, i64>(21)? != 0,
+                    tags_json: row.get(22)?,
+                    tag_categories_json: row.get(23)?,
+                    continuation_config_json: row.get(24)?,
+                })
             },
         )
         .optional()?
         .ok_or_else(|| StorageError::NotFound("project_meta row not found".into()))?;
 
-    let (
-        doc_id,
-        mode_s,
-        layout_s,
-        font_preset,
-        paper_s,
-        watermark_text,
-        title_page,
-        dir_s,
-        template_id,
-        template_json,
-    ) = meta;
-    let mode = ScriptMode::parse_str(&mode_s)
-        .ok_or_else(|| StorageError::InvalidData(format!("unknown mode: {mode_s}")))?;
-    let layout_style = LayoutStyle::parse_str(&layout_s).ok_or_else(|| {
-        StorageError::InvalidData(format!("unknown layout_style: {layout_s}"))
+    let mode = ScriptMode::parse_str(&meta.mode_s)
+        .ok_or_else(|| StorageError::InvalidData(format!("unknown mode: {}", meta.mode_s)))?;
+    let layout_style = LayoutStyle::parse_str(&meta.layout_s).ok_or_else(|| {
+        StorageError::InvalidData(format!("unknown layout_style: {}", meta.layout_s))
     })?;
-    let paper_size = PaperSize::parse_str(&paper_s)
-        .ok_or_else(|| StorageError::InvalidData(format!("unknown paper_size: {paper_s}")))?;
-    let script_direction = ScriptDirection::parse_str(&dir_s).ok_or_else(|| {
-        StorageError::InvalidData(format!("unknown script_direction: {dir_s}"))
+    let paper_size = PaperSize::parse_str(&meta.paper_s).ok_or_else(|| {
+        StorageError::InvalidData(format!("unknown paper_size: {}", meta.paper_s))
     })?;
-    let template_id = if template_id.trim().is_empty() {
+    let script_direction = ScriptDirection::parse_str(&meta.dir_s).ok_or_else(|| {
+        StorageError::InvalidData(format!("unknown script_direction: {}", meta.dir_s))
+    })?;
+    let template_id = if meta.template_id.trim().is_empty() {
         default_template_id_for_layout(layout_style).to_string()
     } else {
-        template_id
+        meta.template_id
     };
-    let custom_template = template_json
+    let custom_template = meta
+        .template_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?;
+    let notes = meta
+        .notes_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
+    let revisions = meta
+        .revisions_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
+    let tags = meta
+        .tags_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
+    let tag_categories = meta
+        .tag_categories_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?;
+    let continuation_config = meta
+        .continuation_config_json
         .as_deref()
         .map(serde_json::from_str)
         .transpose()?;
@@ -544,41 +746,41 @@ fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageErr
     let mut blocks = Vec::new();
     {
         let mut stmt = conn.prepare(
-            "SELECT id, kind, text, scene_number, synopsis, color_tag, dual_json, dir, spans_json
+            "SELECT id, kind, text, scene_number, synopsis, color_tag, dual_json, dir, spans_json,
+                    omitted, revision_id, alternates_json, active_alternate_index, cheat_level,
+                    bookmark_label
              FROM script_blocks
              ORDER BY position ASC",
         )?;
         let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, Option<String>>(8)?,
-            ))
+            Ok(LoadedBlockRow {
+                id: row.get(0)?,
+                kind_s: row.get(1)?,
+                text: row.get(2)?,
+                scene_number: row.get(3)?,
+                synopsis: row.get(4)?,
+                color_tag: row.get(5)?,
+                dual_json: row.get(6)?,
+                block_dir_s: row.get(7)?,
+                spans_json: row.get(8)?,
+                omitted: row.get::<_, i64>(9)? != 0,
+                revision_id: row.get(10)?,
+                alternates_json: row.get(11)?,
+                active_alternate_index: row.get(12)?,
+                cheat_level: row.get(13)?,
+                bookmark_label: row.get(14)?,
+            })
         })?;
         for row in rows {
-            let (
-                id,
-                kind_s,
-                text,
-                scene_number,
-                synopsis,
-                color_tag,
-                dual_json,
-                block_dir_s,
-                spans_json,
-            ) = row?;
-            let kind = kind_from_str(&kind_s)?;
-            let dual_columns = dual_json
+            let b = row?;
+            let kind = kind_from_str(&b.kind_s)?;
+            let dual_columns = b
+                .dual_json
                 .as_deref()
                 .map(serde_json::from_str)
                 .transpose()?;
-            let dir = block_dir_s
+            let dir = b
+                .block_dir_s
                 .as_deref()
                 .map(|s| {
                     BlockDirection::parse_str(s).ok_or_else(|| {
@@ -586,20 +788,48 @@ fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageErr
                     })
                 })
                 .transpose()?;
-            let spans = spans_json
+            let spans = b
+                .spans_json
                 .as_deref()
                 .map(serde_json::from_str)
                 .transpose()?;
+            let alternates = b
+                .alternates_json
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?;
+            let active_alternate_index = b
+                .active_alternate_index
+                .map(|v| {
+                    usize::try_from(v).map_err(|_| {
+                        StorageError::InvalidData(format!("invalid active_alternate_index: {v}"))
+                    })
+                })
+                .transpose()?;
+            let cheat_level = b
+                .cheat_level
+                .map(|v| {
+                    i8::try_from(v).map_err(|_| {
+                        StorageError::InvalidData(format!("invalid cheat_level: {v}"))
+                    })
+                })
+                .transpose()?;
             blocks.push(ScriptBlock {
-                id,
+                id: b.id,
                 kind,
-                text,
-                scene_number,
-                synopsis,
-                color_tag,
+                text: b.text,
+                scene_number: b.scene_number,
+                synopsis: b.synopsis,
+                color_tag: b.color_tag,
                 dual_columns,
                 dir,
                 spans,
+                omitted: b.omitted,
+                revision_id: b.revision_id,
+                alternates,
+                active_alternate_index,
+                cheat_level,
+                bookmark_label: b.bookmark_label,
             });
         }
     }
@@ -656,19 +886,26 @@ fn load_document_in_conn(conn: &Connection) -> Result<ScriptDocument, StorageErr
     }
 
     Ok(ScriptDocument {
-        id: doc_id,
+        id: meta.doc_id,
         mode,
         layout_style,
-        font_preset,
+        font_preset: meta.font_preset,
         paper_size,
-        watermark_text,
-        title_page,
+        watermark_text: meta.watermark_text,
+        title_page: meta.title_page,
         blocks,
         beats,
         custom_smart_type,
         script_direction,
         template_id,
         custom_template,
+        notes,
+        revisions,
+        active_revision_id: meta.active_revision_id,
+        scenes_locked: meta.scenes_locked,
+        tags,
+        tag_categories,
+        continuation_config,
     })
 }
 
@@ -713,6 +950,7 @@ fn kind_to_str(kind: ElementKind) -> &'static str {
         ElementKind::StageDirection => "stage_direction",
         ElementKind::Transition => "transition",
         ElementKind::Shot => "shot",
+        ElementKind::GhostBeat => "ghost_beat",
     }
 }
 
@@ -728,6 +966,7 @@ fn kind_from_str(s: &str) -> Result<ElementKind, StorageError> {
         "stage_direction" => Ok(ElementKind::StageDirection),
         "transition" => Ok(ElementKind::Transition),
         "shot" => Ok(ElementKind::Shot),
+        "ghost_beat" => Ok(ElementKind::GhostBeat),
         other => Err(StorageError::InvalidData(format!("unknown kind: {other}"))),
     }
 }
@@ -761,12 +1000,7 @@ mod tests {
                     id: "b1".into(),
                     kind: ElementKind::ActHeading,
                     text: "پرده اول".into(),
-                    scene_number: None,
-                    synopsis: None,
-                    color_tag: None,
-                    dual_columns: None,
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 },
                 ScriptBlock {
                     id: "b2".into(),
@@ -775,40 +1009,25 @@ mod tests {
                     scene_number: Some("۱".into()),
                     synopsis: Some("آغاز دیدار".into()),
                     color_tag: Some("brass".into()),
-                    dual_columns: None,
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 },
                 ScriptBlock {
                     id: "b3".into(),
                     kind: ElementKind::DualDialogue,
                     text: String::new(),
-                    scene_number: None,
-                    synopsis: None,
-                    color_tag: None,
                     dual_columns: Some(Box::new((
                         vec![
                             ScriptBlock {
                                 id: "b3l1".into(),
                                 kind: ElementKind::Character,
                                 text: "سارا".into(),
-                                scene_number: None,
-                                synopsis: None,
-                                color_tag: None,
-                                dual_columns: None,
-                                dir: None,
-                                spans: None,
+                                ..Default::default()
                             },
                             ScriptBlock {
                                 id: "b3l2".into(),
                                 kind: ElementKind::Dialogue,
                                 text: "«باید همین الان برویم.»".into(),
-                                scene_number: None,
-                                synopsis: None,
-                                color_tag: None,
-                                dual_columns: None,
-                                dir: None,
-                                spans: None,
+                                ..Default::default()
                             },
                         ],
                         vec![
@@ -816,28 +1035,17 @@ mod tests {
                                 id: "b3r1".into(),
                                 kind: ElementKind::Character,
                                 text: "رضا".into(),
-                                scene_number: None,
-                                synopsis: None,
-                                color_tag: None,
-                                dual_columns: None,
-                                dir: None,
-                                spans: None,
+                                ..Default::default()
                             },
                             ScriptBlock {
                                 id: "b3r2".into(),
                                 kind: ElementKind::Dialogue,
                                 text: "صبر کن، هنوز زود است.".into(),
-                                scene_number: None,
-                                synopsis: None,
-                                color_tag: None,
-                                dual_columns: None,
-                                dir: None,
-                                spans: None,
+                                ..Default::default()
                             },
                         ],
                     ))),
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 },
             ],
             beats: vec![BeatCard {
@@ -857,6 +1065,7 @@ mod tests {
             script_direction: ScriptDirection::Rtl,
             template_id: "iranian_classic_inline".into(),
             custom_template: None,
+            ..Default::default()
         }
     }
 
@@ -1115,5 +1324,68 @@ mod tests {
         assert!(matches!(err, StorageError::Json(_)));
         assert_eq!(store.load_document().expect("active doc untouched"), original);
         assert_eq!(store.list_snapshots().expect("no spurious safety snap").len(), 1);
+    }
+
+    #[test]
+    fn v3_round_trip_preserves_ghost_beats_alternates_tags_notes_and_revisions() {
+        use crate::model::{
+            ContinuationConfig, ProductionTag, RevisionSet, ScriptNote, TagCategory,
+        };
+        let mut doc = sample_doc();
+        doc.blocks[1].omitted = true;
+        doc.blocks[1].revision_id = Some("rev-blue".into());
+        doc.blocks[1].alternates = Some(vec![
+            "داخلی. کافه نادری - شب".into(),
+            "داخلی. کافه نادری - بارانی".into(),
+        ]);
+        doc.blocks[1].active_alternate_index = Some(1);
+        doc.blocks[1].cheat_level = Some(-1);
+        doc.blocks[1].bookmark_label = Some("آغاز فصل".into());
+        doc.blocks.push(ScriptBlock {
+            id: "gb-1".into(),
+            kind: ElementKind::GhostBeat,
+            text: "ضرباهنگ درونی: سکوت سنگین قبل از خروج".into(),
+            ..Default::default()
+        });
+        doc.notes.push(ScriptNote {
+            id: "n-1".into(),
+            block_id: "b2".into(),
+            body: "لنز ۵۰ میلی‌متری".into(),
+            color: "crimson".into(),
+            resolved: false,
+            created_at_utc: "2026-12-24T00:00:00Z".into(),
+        });
+        doc.revisions.push(RevisionSet {
+            id: "rev-blue".into(),
+            name: "بازنویسی آبی".into(),
+            color: "blue".into(),
+            date_label: "زمستان ۱۴۰۵".into(),
+        });
+        doc.active_revision_id = Some("rev-blue".into());
+        doc.scenes_locked = true;
+        doc.tags.push(ProductionTag {
+            id: "tg-1".into(),
+            block_id: "b2".into(),
+            category_id: "props".into(),
+            label: "کلید برنجی".into(),
+            start_char: 0,
+            end_char: 10,
+        });
+        doc.tag_categories = Some(vec![TagCategory {
+            id: "props".into(),
+            name_fa: "آکسسوار".into(),
+            name_en: "Props".into(),
+            color: "amber".into(),
+            scope: "both".into(),
+        }]);
+        doc.continuation_config = Some(ContinuationConfig {
+            more_label_fa: "(ادامه در صفحه بعد)".into(),
+            ..Default::default()
+        });
+
+        let mut store = ProjectStore::open_in_memory().expect("open");
+        store.save_document(&doc).expect("save v3");
+        let loaded = store.load_document().expect("load v3");
+        assert_eq!(loaded, doc);
     }
 }

@@ -143,13 +143,24 @@ export function SceneNavigator({
               ? "نشانک‌ها"
               : "Bookmarks"}
           </h2>
-          <span className="navigator-count">
-            {navTab === "scenes"
-              ? t.sceneCountLabel(sceneIds.length)
-              : isFa
-              ? `${formatNumber(bookmarks.length, locale)} نشانک`
-              : `${bookmarks.length}`}
-          </span>
+          <div className="navigator-header-end">
+            <span className="navigator-count">
+              {navTab === "scenes"
+                ? t.sceneCountLabel(sceneIds.length)
+                : isFa
+                ? `${formatNumber(bookmarks.length, locale)} نشانک`
+                : `${bookmarks.length}`}
+            </span>
+            <button
+              type="button"
+              className="icon-action-btn navigator-close-btn"
+              onClick={() => onCloseDrawer(true)}
+              aria-label={t.close}
+              title={t.close}
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         <div className="navigator-tabs" role="tablist" aria-label={isFa ? "بخش‌های راهبر" : "Navigator sections"}>

@@ -451,10 +451,10 @@ export function useProjectSession({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.shiftKey && e.key.toLowerCase() === "s") {
+      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         void flushSave(false);
-      } else if (mod && e.shiftKey && e.key.toLowerCase() === "s") {
+      } else if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         void flushSave(true);
       }

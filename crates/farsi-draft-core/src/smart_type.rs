@@ -264,12 +264,7 @@ mod tests {
             id: id.into(),
             kind,
             text: text.into(),
-            scene_number: None,
-            synopsis: None,
-            color_tag: None,
-            dual_columns: None,
-            dir: None,
-            spans: None,
+            ..Default::default()
         }
     }
 
@@ -280,24 +275,16 @@ mod tests {
             layout_style: LayoutStyle::FinalDraftRtlBlock,
             font_preset: "vazirmatn".into(),
             paper_size: PaperSize::A4,
-            watermark_text: None,
             title_page: TitlePage {
                 title: "تست".into(),
-                subtitle: None,
                 author: "نویسنده".into(),
-                adaptor_or_translator: None,
-                contact: None,
-                draft_date: None,
-                copyright_note: None,
-                cast_list: None,
-                notes: None,
+                ..Default::default()
             },
             blocks,
-            beats: vec![],
             custom_smart_type: vec![("character".into(), "نگهبان".into())],
             script_direction: crate::model::ScriptDirection::Rtl,
             template_id: "final_draft_rtl_block".into(),
-            custom_template: None,
+            ..Default::default()
         }
     }
 

@@ -923,6 +923,47 @@ pub struct ScriptBlock {
     pub bookmark_label: Option<String>,
 }
 
+impl Default for ScriptBlock {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            kind: ElementKind::Action,
+            text: String::new(),
+            scene_number: None,
+            synopsis: None,
+            color_tag: None,
+            dual_columns: None,
+            dir: None,
+            spans: None,
+            omitted: false,
+            revision_id: None,
+            alternates: None,
+            active_alternate_index: None,
+            cheat_level: None,
+            bookmark_label: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptNote {
+    pub id: String,
+    pub block_id: String,
+    pub body: String,
+    pub color: String,
+    #[serde(default)]
+    pub resolved: bool,
+    pub created_at_utc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionSet {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub date_label: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagCategory {
     pub id: String,
@@ -977,7 +1018,7 @@ pub struct BeatCard {
     pub linked_scene_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct TitlePage {
     pub title: String,
     pub subtitle: Option<String>,
@@ -1011,11 +1052,46 @@ pub struct ScriptDocument {
     #[serde(default)]
     pub custom_template: Option<TemplateDefinition>,
     #[serde(default)]
+    pub notes: Vec<ScriptNote>,
+    #[serde(default)]
+    pub revisions: Vec<RevisionSet>,
+    #[serde(default)]
+    pub active_revision_id: Option<String>,
+    #[serde(default)]
+    pub scenes_locked: bool,
+    #[serde(default)]
     pub tags: Vec<ProductionTag>,
     #[serde(default)]
     pub tag_categories: Option<Vec<TagCategory>>,
     #[serde(default)]
     pub continuation_config: Option<ContinuationConfig>,
+}
+
+impl Default for ScriptDocument {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            mode: ScriptMode::Screenplay,
+            layout_style: LayoutStyle::FinalDraftRtlBlock,
+            font_preset: "vazirmatn".to_string(),
+            paper_size: PaperSize::A4,
+            watermark_text: None,
+            title_page: TitlePage::default(),
+            blocks: Vec::new(),
+            beats: Vec::new(),
+            custom_smart_type: Vec::new(),
+            script_direction: ScriptDirection::Rtl,
+            template_id: default_template_id(),
+            custom_template: None,
+            notes: Vec::new(),
+            revisions: Vec::new(),
+            active_revision_id: None,
+            scenes_locked: false,
+            tags: Vec::new(),
+            tag_categories: None,
+            continuation_config: None,
+        }
+    }
 }
 
 fn is_rtl_strong_char(c: char) -> bool {
@@ -1099,6 +1175,39 @@ impl ScriptDocument {
             }
         }
     }
+
+    /// Returns `(more_label, contd_label)` honoring `continuation_config` and `script_direction`.
+    pub fn continuation_labels(&self) -> (String, String) {
+        let cfg = self.continuation_config.clone().unwrap_or_default();
+        match self.script_direction {
+            ScriptDirection::Ltr => {
+                let more = if cfg.more_label_en.trim().is_empty() {
+                    "(MORE)".to_string()
+                } else {
+                    cfg.more_label_en
+                };
+                let contd = if cfg.contd_label_en.trim().is_empty() {
+                    "(CONT'D)".to_string()
+                } else {
+                    cfg.contd_label_en
+                };
+                (more, contd)
+            }
+            ScriptDirection::Rtl => {
+                let more = if cfg.more_label_fa.trim().is_empty() {
+                    "(ادامه دارد)".to_string()
+                } else {
+                    cfg.more_label_fa
+                };
+                let contd = if cfg.contd_label_fa.trim().is_empty() {
+                    "(ادامه)".to_string()
+                } else {
+                    cfg.contd_label_fa
+                };
+                (more, contd)
+            }
+        }
+    }
 }
 
 /// Generates a new UUID v4 string identifier for AST nodes and projects.
@@ -1155,17 +1264,14 @@ pub fn blank_document(mode: ScriptMode, layout_style: LayoutStyle) -> ScriptDocu
             kind: ElementKind::SceneHeading,
             text: String::new(),
             scene_number: Some("۱".to_string()),
-            synopsis: None,
-            color_tag: None,
-            dual_columns: None,
-            dir: None,
-            spans: None,
+            ..Default::default()
         }],
         beats: vec![],
         custom_smart_type: vec![],
         script_direction: ScriptDirection::Rtl,
         template_id: default_template_id_for_layout(layout_style).to_string(),
         custom_template: None,
+        ..Default::default()
     }
 }
 
@@ -1205,6 +1311,7 @@ pub fn starter_screenplay() -> ScriptDocument {
         ))),
         dir: None,
         spans: None,
+        ..Default::default()
     };
 
     ScriptDocument {
@@ -1309,6 +1416,7 @@ pub fn starter_screenplay() -> ScriptDocument {
         script_direction: ScriptDirection::Rtl,
         template_id: default_template_id_for_layout(LayoutStyle::FinalDraftRtlBlock).to_string(),
         custom_template: None,
+        ..Default::default()
     }
 }
 
@@ -1406,6 +1514,7 @@ pub fn starter_stage_play() -> ScriptDocument {
         script_direction: ScriptDirection::Rtl,
         template_id: default_template_id_for_layout(LayoutStyle::IranianClassicInline).to_string(),
         custom_template: None,
+        ..Default::default()
     }
 }
 
@@ -1576,6 +1685,13 @@ mod tests {
                         text: "داخلی. کافه نادری - شب".into(),
                         marks: vec![InlineMark::Bold],
                     }]),
+                    alternates: Some(vec![
+                        "داخلی. کافه نادری - شب".into(),
+                        "داخلی. کافه نادری - غروب".into(),
+                    ]),
+                    active_alternate_index: Some(0),
+                    bookmark_label: Some("نقطه شروع".into()),
+                    ..Default::default()
                 },
                 ScriptBlock {
                     id: "b2".into(),
@@ -1589,27 +1705,22 @@ mod tests {
                             id: "b2l".into(),
                             kind: ElementKind::Character,
                             text: "سارا".into(),
-                            scene_number: None,
-                            synopsis: None,
-                            color_tag: None,
-                            dual_columns: None,
-                            dir: None,
-                            spans: None,
+                            ..Default::default()
                         }],
                         vec![ScriptBlock {
                             id: "b2r".into(),
                             kind: ElementKind::Dialogue,
                             text: "باید بریم.".into(),
-                            scene_number: None,
-                            synopsis: None,
-                            color_tag: None,
-                            dual_columns: None,
-                            dir: None,
-                            spans: None,
+                            ..Default::default()
                         }],
                     ))),
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
+                },
+                ScriptBlock {
+                    id: "b3".into(),
+                    kind: ElementKind::GhostBeat,
+                    text: "تاکید بر سکوت پیش از خروج".into(),
+                    ..Default::default()
                 },
             ],
             beats: vec![BeatCard {
@@ -1626,6 +1737,32 @@ mod tests {
             script_direction: ScriptDirection::Rtl,
             template_id: "iranian_classic_inline".into(),
             custom_template: None,
+            notes: vec![ScriptNote {
+                id: "n1".into(),
+                block_id: "b1".into(),
+                body: "نورپردازی گرم".into(),
+                color: "brass".into(),
+                resolved: false,
+                created_at_utc: "2026-12-24T00:00:00Z".into(),
+            }],
+            revisions: vec![RevisionSet {
+                id: "rev1".into(),
+                name: "نسخه آبی".into(),
+                color: "blue".into(),
+                date_label: "دی ۱۴۰۵".into(),
+            }],
+            active_revision_id: Some("rev1".into()),
+            scenes_locked: true,
+            tags: vec![ProductionTag {
+                id: "tg1".into(),
+                block_id: "b1".into(),
+                category_id: "props".into(),
+                label: "فنجان چای".into(),
+                start_char: 0,
+                end_char: 5,
+            }],
+            tag_categories: None,
+            continuation_config: Some(ContinuationConfig::default()),
         };
 
         let json = serde_json::to_string(&doc).expect("serialize");

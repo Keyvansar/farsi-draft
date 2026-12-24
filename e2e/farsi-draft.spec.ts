@@ -533,3 +533,105 @@ test("Settings modal: edit Stage Direction (B Nazanin, Italic, 9pt, 2cm) & save 
   expect(styleAttr).toContain("--el-stage-indent-start: 20mm");
   await expect(page.getByLabel("قالب‌ها", { exact: true })).toContainText("قالب اختصاصی من");
 });
+
+test("Studio Rewrite Craft: Story Map, Split-Screen, Inline Alternates, Bookmarks & Dialogue Tuner", async ({
+  page,
+}) => {
+  // 1. Toggle Story Map pacing strip (Ctrl+Shift+Y) and jump to a scene segment
+  await page.keyboard.press("Control+Shift+Y");
+  const storyMap = page.locator(".story-map-bar");
+  await expect(storyMap).toBeVisible();
+  const segments = storyMap.locator(".story-map-segment");
+  expect(await segments.count()).toBeGreaterThanOrEqual(2);
+  await segments.nth(1).click();
+
+  // 2. Toggle Split-Screen workspace (Ctrl+Alt+S) and close secondary pane
+  await page.keyboard.press("Control+Alt+S");
+  await expect(page.locator(".split-pane-primary")).toBeVisible();
+  await expect(page.locator(".split-pane-secondary")).toBeVisible();
+  await page.getByRole("button", { name: "بستن پنجره دوم" }).click();
+  await expect(page.locator(".split-pane-secondary")).toHaveCount(0);
+
+  // 3. Inline Alternates: focus first dialogue block, store alternate (Ctrl+Alt+A), edit, and cycle
+  const firstDialogue = page.locator(".script-block--dialogue").first();
+  await firstDialogue.click();
+  const originalText = (await firstDialogue.textContent()) ?? "";
+  await page.keyboard.press("Control+Alt+A");
+  const altCycler = page.locator(".alt-cycler-widget").first();
+  await expect(altCycler).toBeVisible();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" نسخه دوم");
+  await expect(firstDialogue).toContainText("نسخه دوم");
+  await altCycler.locator(".alt-cycler-btn").first().click();
+  await expect(firstDialogue).toContainText(originalText.trim());
+
+  // 4. Bookmark active block (Ctrl+Alt+B) and confirm it appears in Scene Navigator bookmarks tab
+  await page.keyboard.press("Control+Alt+B");
+  const nav = page.locator("aside.scene-navigator");
+  await nav.getByRole("tab", { name: /نشانک‌ها/ }).click();
+  await expect(nav.locator(".navigator-bookmark").first()).toBeVisible();
+
+  // 5. Open Dialogue Tuner via Inspector Cast tab and verify character cues load
+  await page.keyboard.press("Control+Shift+I");
+  const inspector = page.locator('aside[aria-label="بازرس استودیو"]');
+  await expect(inspector).toBeVisible();
+  await inspector.getByRole("tab", { name: "شخصیت" }).click();
+  await inspector.getByRole("button", { name: /تنظیم لحن دیالوگ‌های/ }).first().click();
+  const tuner = page.locator('aside[aria-label="تنظیم‌کننده لحن دیالوگ"]');
+  await expect(tuner).toBeVisible();
+  expect(await tuner.locator(".dialogue-tuner-cue").count()).toBeGreaterThan(0);
+  await tuner.getByRole("button", { name: "بستن تنظیم‌کننده دیالوگ" }).click();
+  await expect(tuner).toHaveCount(0);
+});
+
+test("Production Suite: Mode-Aware Tags, Breakdown Report, Format Assistant, Continuations & Batch Watermarks", async ({
+  page,
+}) => {
+  // 1. Open Studio Inspector -> Tags tab -> verify mode-aware presets & open Breakdown Report modal
+  await page.keyboard.press("Control+Shift+I");
+  const inspector = page.locator('aside[aria-label="بازرس استودیو"]');
+  await expect(inspector).toBeVisible();
+  await inspector.getByRole("tab", { name: "تفکیک" }).click();
+  await expect(inspector).toContainText("برچسب‌گذاری تولید");
+  await inspector.getByRole("button", { name: "گزارش تفکیک تولید" }).click();
+
+  const breakdownDialog = page.locator("dialog", { hasText: "گزارش تفکیک تولید (Breakdown)" });
+  await expect(breakdownDialog).toBeVisible();
+  const breakdownAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(breakdownAxe.violations, JSON.stringify(breakdownAxe.violations, null, 2)).toEqual([]);
+  await breakdownDialog.getByRole("button", { name: "بستن" }).first().click();
+  await expect(breakdownDialog).not.toBeVisible();
+
+  // 2. Open Format Assistant (Ctrl+Alt+F) + axe WCAG 2.2 AA check
+  await page.keyboard.press("Control+Alt+F");
+  const formatDialog = page.locator("dialog", { hasText: "دستیار قالب‌بندی و بازبینی خودکار" });
+  await expect(formatDialog).toBeVisible();
+  const formatAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(formatAxe.violations, JSON.stringify(formatAxe.violations, null, 2)).toEqual([]);
+  await formatDialog.getByRole("button", { name: "بستن" }).first().click();
+  await expect(formatDialog).not.toBeVisible();
+
+  // 3. Settings -> Page & Layout -> verify custom Persian/Latin continuation label inputs
+  await page.keyboard.press("Control+,");
+  const settingsDialog = page.locator("dialog.studio-dialog--settings");
+  await expect(settingsDialog).toBeVisible();
+  await settingsDialog.getByRole("tab", { name: /صفحه/ }).click();
+  await expect(settingsDialog.locator("#cont-more-fa")).toBeVisible();
+  await expect(settingsDialog.locator("#cont-contd-fa")).toBeVisible();
+  await settingsDialog.locator("#cont-more-fa").fill("(ادامه در صفحه بعد)");
+  await settingsDialog.getByRole("button", { name: "بستن" }).first().click();
+
+  // 4. Export Modal -> verify Ghost Beat checkbox & Batch Recipient Watermarks mode
+  await page.getByRole("button", { name: "خروجی / درون‌ریزی" }).click();
+  const exportDialog = page.locator("dialog", { hasText: "قالب خروجی" });
+  await expect(exportDialog).toBeVisible();
+  await expect(
+    exportDialog.getByRole("checkbox", { name: /شامل خطوط ضرب‌آهنگ/ })
+  ).toBeVisible();
+  await exportDialog.getByRole("radio", { name: "گروهی (چند گیرنده)" }).click();
+  await exportDialog.locator("#export-batch-recipients").fill("نسخه کارگردان\nنسخه تهیه‌کننده");
+  await exportDialog.getByRole("button", { name: "دریافت خروجی" }).click();
+  await expect(exportDialog.locator(".success-summary")).toContainText("واترمارک اختصاصی");
+  await exportDialog.getByRole("button", { name: "بستن" }).first().click();
+});
+

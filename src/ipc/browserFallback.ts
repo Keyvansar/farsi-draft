@@ -42,6 +42,7 @@ import type {
   PageSlice,
   PaginationMap,
   PaperSize,
+  PdfExportOptions,
   ProjectStateDto,
   ProjectTemplate,
   RenderedPageItem,
@@ -607,7 +608,7 @@ function formatDuration(totalSeconds: number): { latin: string; fa: string } {
   return { latin, fa: toPersianDigits(latin) };
 }
 
-function computeAnalyticsLocal(
+export function computeAnalyticsLocal(
   doc: ScriptDocument,
   pagination: PaginationMap,
   allTemplates?: TemplateDefinition[]
@@ -630,10 +631,20 @@ function computeAnalyticsLocal(
 
   let currentScene = 0;
   let currentSpeaker = "";
+  let inOmittedScene = false;
 
   for (const block of doc.blocks) {
-    if (block.omitted || block.kind === "ghost_beat") continue;
+    if (block.kind === "act_heading") {
+      inOmittedScene = false;
+      currentSpeaker = "";
+      continue;
+    }
     if (block.kind === "scene_heading") {
+      inOmittedScene = Boolean(block.omitted);
+      if (inOmittedScene) {
+        currentSpeaker = "";
+        continue;
+      }
       currentScene += 1;
       totalScenes += 1;
       const [intro, loc, time] = parseSceneHeadingParts(block.text);
@@ -650,6 +661,8 @@ function computeAnalyticsLocal(
       } else {
         otherTimeCount += 1;
       }
+    } else if (inOmittedScene || block.omitted || block.kind === "ghost_beat") {
+      continue;
     } else if (block.kind === "character") {
       currentSpeaker = stripCharacterExtension(block.text);
     } else if (block.kind === "dialogue") {
@@ -1180,6 +1193,7 @@ class BrowserSession {
       report.duplicate_zwnj_collapsed > 0
     ) {
       this.dirty = true;
+      this.persistDoc();
     }
 
     const allTemplates = this.listTemplates();
@@ -1195,6 +1209,7 @@ class BrowserSession {
   saveBeatBoard(beats: BeatCard[]): ProjectStateDto {
     this.doc.beats = structuredClone(beats);
     this.dirty = true;
+    this.persistDoc();
     return this.stateDto();
   }
 
@@ -1228,6 +1243,7 @@ class BrowserSession {
     }
     beat.linked_scene_id = targetId;
     this.dirty = true;
+    this.persistDoc();
     return this.stateDto();
   }
 
@@ -1283,15 +1299,39 @@ class BrowserSession {
     next.push(...trailingActs);
     this.doc.blocks = next;
     this.dirty = true;
+    this.persistDoc();
     return this.stateDto();
   }
 
-  exportMock(format: string, path: string): ExportResultDto {
+  exportMock(
+    format: string,
+    path: string,
+    pdfOptions?: PdfExportOptions | null
+  ): ExportResultDto {
+    const includeGhosts = pdfOptions?.include_ghost_beats ?? false;
+    const blocks =
+      format === "pdf" && !includeGhosts
+        ? this.doc.blocks.filter((b) => b.kind !== "ghost_beat")
+        : this.doc.blocks;
+    const payloadDoc =
+      blocks === this.doc.blocks ? this.doc : { ...this.doc, blocks };
     const content =
       format === "fountain" || format === "md"
-        ? this.doc.blocks.map((b) => b.text).join("\n\n")
-        : JSON.stringify(this.doc, null, 2);
-    return { path, byte_len: new TextEncoder().encode(content).byteLength };
+        ? blocks.map((b) => b.text).join("\n\n")
+        : JSON.stringify(payloadDoc, null, 2);
+    const recipients =
+      format === "pdf" && pdfOptions?.batch_recipients && pdfOptions.batch_recipients.length > 0
+        ? pdfOptions.batch_recipients
+        : null;
+    const encoder = new TextEncoder();
+    if (recipients) {
+      let totalBytes = 0;
+      for (const recipient of recipients) {
+        totalBytes += encoder.encode(content + `\n% watermark:${recipient}`).byteLength;
+      }
+      return { path, byte_len: totalBytes };
+    }
+    return { path, byte_len: encoder.encode(content).byteLength };
   }
 }
 
@@ -1348,8 +1388,11 @@ export const browserFallback = {
       allTemplates
     );
   },
-  exportDocument: async (format: string, path: string): Promise<ExportResultDto> =>
-    getSession().exportMock(format, path),
+  exportDocument: async (
+    format: string,
+    path: string,
+    pdfOptions?: PdfExportOptions | null
+  ): Promise<ExportResultDto> => getSession().exportMock(format, path, pdfOptions),
   importDocument: async (): Promise<ProjectStateDto> => getSession().stateDto(),
   importWebFile: async (filename: string, content: string): Promise<ProjectStateDto> =>
     getSession().importWebFile(filename, content),

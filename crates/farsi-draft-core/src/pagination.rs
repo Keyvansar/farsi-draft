@@ -182,9 +182,23 @@ pub fn paginate_document(doc: &ScriptDocument) -> PaginationMap {
         .map(|b| estimate_block_lines(b, &preset, &tpl))
         .collect();
 
+    let (more_label, contd_label) = doc.continuation_labels();
+
     let mut i = 0;
     while i < doc.blocks.len() {
         let block = &doc.blocks[i];
+        if block.kind == ElementKind::GhostBeat {
+            let cur_page = pages.len();
+            block_locations.push(BlockPageSpan {
+                block_id: block.id.clone(),
+                start_page: cur_page,
+                end_page: cur_page,
+                start_line: cur_line,
+                line_count: 0,
+            });
+            i += 1;
+            continue;
+        }
         let lines = &wrapped[i];
         let count = lines.len().max(1);
 
@@ -251,7 +265,7 @@ pub fn paginate_document(doc: &ScriptDocument) -> PaginationMap {
                 let left = lines.len() - cursor;
 
                 if cursor > 0 && cur_line == 0 {
-                    let cont_text = format!("{speaker_label} (ادامه)");
+                    let cont_text = format!("{speaker_label} {contd_label}");
                     push_item(
                         &mut pages,
                         RenderedPageItem {
@@ -316,7 +330,7 @@ pub fn paginate_document(doc: &ScriptDocument) -> PaginationMap {
                         RenderedPageItem {
                             block_id: block.id.clone(),
                             kind: ElementKind::Dialogue,
-                            text: "(ادامه دارد)".to_string(),
+                            text: more_label.clone(),
                             line_start: cur_line,
                             line_count: 1,
                             is_continuation_header: false,
@@ -396,12 +410,7 @@ mod tests {
             id: id.into(),
             kind,
             text: text.into(),
-            scene_number: None,
-            synopsis: None,
-            color_tag: None,
-            dual_columns: None,
-            dir: None,
-            spans: None,
+            ..Default::default()
         }
     }
 
@@ -412,24 +421,15 @@ mod tests {
             layout_style: style,
             font_preset: "vazirmatn".into(),
             paper_size: PaperSize::A4,
-            watermark_text: None,
             title_page: TitlePage {
                 title: "تست".into(),
-                subtitle: None,
                 author: "سارا".into(),
-                adaptor_or_translator: None,
-                contact: None,
-                draft_date: None,
-                copyright_note: None,
-                cast_list: None,
-                notes: None,
+                ..Default::default()
             },
             blocks,
-            beats: vec![],
-            custom_smart_type: vec![],
             script_direction: ScriptDirection::Rtl,
             template_id: default_template_id_for_layout(style).into(),
-            custom_template: None,
+            ..Default::default()
         }
     }
 
@@ -527,6 +527,42 @@ mod tests {
         assert!(
             classic_lines < modern_lines,
             "expected classic ({classic_lines}) < modern ({modern_lines})"
+        );
+    }
+
+    #[test]
+    fn ghost_beat_consumes_zero_lines_and_custom_continuations_apply() {
+        let long_dialogue =
+            "من امروز صبح خیلی زود از خواب بیدار شدم و به سمت کافه نادری رفتم تا تو را ببینم. "
+                .repeat(28);
+        let mut doc = make_doc(
+            LayoutStyle::FinalDraftRtlBlock,
+            vec![
+                blk("g1", ElementKind::GhostBeat, "یادداشت ساختاری طولانی برای کارگردان"),
+                blk("s1", ElementKind::SceneHeading, "داخلی. کافه - شب"),
+                blk("c1", ElementKind::Character, "سارا"),
+                blk("d1", ElementKind::Dialogue, &long_dialogue),
+            ],
+        );
+        doc.continuation_config = Some(crate::model::ContinuationConfig {
+            more_label_fa: "(بقیه در صفحه بعد)".into(),
+            contd_label_fa: "(ادامه دیالوگ)".into(),
+            ..Default::default()
+        });
+        let map = paginate_document(&doc);
+        let g1_loc = map.block_locations.iter().find(|b| b.block_id == "g1").unwrap();
+        assert_eq!(g1_loc.line_count, 0);
+        assert!(
+            map.pages[0]
+                .items
+                .iter()
+                .any(|i| i.is_more_marker && i.text == "(بقیه در صفحه بعد)")
+        );
+        assert!(
+            map.pages[1]
+                .items
+                .iter()
+                .any(|i| i.is_continuation_header && i.text == "سارا (ادامه دیالوگ)")
         );
     }
 }

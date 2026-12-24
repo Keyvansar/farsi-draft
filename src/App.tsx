@@ -366,7 +366,7 @@ export function App() {
       } else if (matchesShortcut(e, kb.openFormatAssistant)) {
         e.preventDefault();
         setFormatAssistantOpen(true);
-      } else if (mod && (e.key === "\\" || e.code === "Backslash")) {
+      } else if (mod && !e.altKey && (e.key === "\\" || e.code === "Backslash")) {
         e.preventDefault();
         onToggleNavigator();
       } else if (matchesShortcut(e, kb.addNote)) {
@@ -374,11 +374,11 @@ export function App() {
         openInspectorAt("notes");
       } else if (
         matchesShortcut(e, kb.findReplace) ||
-        (mod && !e.shiftKey && e.key.toLowerCase() === "h")
+        (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "h")
       ) {
         e.preventDefault();
         setFindOpen(true);
-      } else if (matchesShortcut(e, kb.openSettings) || (mod && e.key === ",")) {
+      } else if (matchesShortcut(e, kb.openSettings) || (mod && !e.altKey && e.key === ",")) {
         e.preventDefault();
         setSettingsTab("styles");
         setSettingsOpen(true);
@@ -391,7 +391,7 @@ export function App() {
       } else if (matchesShortcut(e, kb.runHygiene)) {
         e.preventDefault();
         void handleRunHygiene();
-      } else if (mod && e.shiftKey && e.key.toLowerCase() === "e") {
+      } else if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === "e") {
         e.preventDefault();
         setExportOpen(true);
       } else if (e.altKey && !mod) {
@@ -408,13 +408,13 @@ export function App() {
           e.preventDefault();
           setViewMode("beat_board");
         }
-      } else if (mod && e.key === "0") {
+      } else if (mod && !e.altKey && e.key === "0") {
         e.preventDefault();
         updateAppSettings({ zoom_percent: 100 });
-      } else if (mod && (e.key === "+" || e.key === "=")) {
+      } else if (mod && !e.altKey && (e.key === "+" || e.key === "=")) {
         e.preventDefault();
         updateAppSettings({ zoom_percent: Math.min(150, zoomPercent + 15) });
-      } else if (mod && e.key === "-") {
+      } else if (mod && !e.altKey && e.key === "-") {
         e.preventDefault();
         updateAppSettings({ zoom_percent: Math.max(75, zoomPercent - 15) });
       }

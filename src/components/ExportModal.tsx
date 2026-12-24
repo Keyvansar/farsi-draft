@@ -100,27 +100,29 @@ export function ExportModal({
       const baseName = sanitizeFilenameSegment(doc.title_page.title || "script");
 
       if (isBatch) {
-        let totalBytes = 0;
-        let lastPath = "";
-        for (const recipient of batchRecipients) {
-          await onSyncWatermark(recipient);
-          const safeRecipient = sanitizeFilenameSegment(recipient);
-          const fileName = `${baseName}__${safeRecipient}.${meta.ext}`;
-          const res = await ipc.exportDocument("pdf", fileName, {
-            include_title_page: includeTitlePage,
-            include_scene_numbers: includeSceneNumbers,
-            include_ghost_beats: includeGhostBeats,
-            batch_recipients: batchRecipients,
-          });
-          totalBytes += res.byte_len;
-          lastPath = res.path;
+        const defaultFile = `${baseName}.${meta.ext}`;
+        let targetPath: string | null = defaultFile;
+        if (isTauriRuntime()) {
+          targetPath = await pickSavePath(defaultFile, [
+            { name: meta.label, extensions: [meta.ext] },
+          ]);
+          if (!targetPath) {
+            setBusy(false);
+            return;
+          }
         }
+        const res = await ipc.exportDocument("pdf", targetPath, {
+          include_title_page: includeTitlePage,
+          include_scene_numbers: includeSceneNumbers,
+          include_ghost_beats: includeGhostBeats,
+          batch_recipients: batchRecipients,
+        });
         setResult({
           path:
             locale === "fa"
-              ? `${formatNumber(batchRecipients.length, locale)} نسخه مجزا (${lastPath})`
-              : `${batchRecipients.length} watermarked copies (${lastPath})`,
-          byte_len: totalBytes,
+              ? `${formatNumber(batchRecipients.length, locale)} نسخه مجزا (${res.path})`
+              : `${batchRecipients.length} watermarked copies (${res.path})`,
+          byte_len: res.byte_len,
         });
         onNotify(
           locale === "fa"

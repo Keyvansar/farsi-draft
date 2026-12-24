@@ -38,6 +38,7 @@ pub fn smoke_render_pdf() -> Result<Vec<u8>, String> {
         script_direction: model::ScriptDirection::Rtl,
         template_id: "final_draft_rtl_block".into(),
         custom_template: None,
+        ..Default::default()
     };
     codecs::pdf_typst::export_pdf(&doc).map_err(|e| e.to_string())
 }

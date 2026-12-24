@@ -47,6 +47,7 @@ fn style_id(kind: ElementKind) -> &'static str {
         ElementKind::StageDirection => "FDStageDirection",
         ElementKind::Transition => "FDTransition",
         ElementKind::Shot => "FDShot",
+        ElementKind::GhostBeat => "FDGhostBeat",
     }
 }
 
@@ -60,6 +61,7 @@ fn kind_from_style_id(id: &str) -> ElementKind {
         "FDStageDirection" => ElementKind::StageDirection,
         "FDTransition" => ElementKind::Transition,
         "FDShot" => ElementKind::Shot,
+        "FDGhostBeat" => ElementKind::GhostBeat,
         _ => ElementKind::Action,
     }
 }
@@ -589,6 +591,10 @@ fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
     let mut i = 0usize;
     while i < doc.blocks.len() {
         let block = &doc.blocks[i];
+        if block.kind == ElementKind::GhostBeat {
+            i += 1;
+            continue;
+        }
 
         if block.kind == ElementKind::DualDialogue {
             let table_w = mm_to_twips(printable_w_mm);
@@ -1028,12 +1034,7 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                                     id: Uuid::new_v4().to_string(),
                                     kind: kind_from_style_id(&p_style),
                                     text: std::mem::take(&mut p_text),
-                                    scene_number: None,
-                                    synopsis: None,
-                                    color_tag: None,
-                                    dual_columns: None,
-                                    dir: None,
-                                    spans: None,
+                                    ..Default::default()
                                 });
                             }
                             continue;
@@ -1061,12 +1062,7 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                                     id: Uuid::new_v4().to_string(),
                                     kind: kind_from_style_id(&p_style),
                                     text,
-                                    scene_number: None,
-                                    synopsis: None,
-                                    color_tag: None,
-                                    dual_columns: None,
-                                    dir: None,
-                                    spans: None,
+                                    ..Default::default()
                                 });
                             }
                         }
@@ -1104,12 +1100,8 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                                     id: Uuid::new_v4().to_string(),
                                     kind: ElementKind::DualDialogue,
                                     text: String::new(),
-                                    scene_number: None,
-                                    synopsis: None,
-                                    color_tag: None,
                                     dual_columns: Some(Box::new((col0, col1))),
-                                    dir: None,
-                                    spans: None,
+                                    ..Default::default()
                                 });
                             }
                         }
@@ -1129,14 +1121,11 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
         layout_style: LayoutStyle::FinalDraftRtlBlock,
         font_preset: "vazirmatn".into(),
         paper_size: PaperSize::A4,
-        watermark_text: None,
         title_page,
         blocks,
-        beats: Vec::new(),
-        custom_smart_type: Vec::new(),
         script_direction: ScriptDirection::Rtl,
         template_id: default_template_id_for_layout(LayoutStyle::FinalDraftRtlBlock).into(),
-        custom_template: None,
+        ..Default::default()
     })
 }
 
@@ -1150,12 +1139,7 @@ mod tests {
             id: id.into(),
             kind,
             text: text.into(),
-            scene_number: None,
-            synopsis: None,
-            color_tag: None,
-            dual_columns: None,
-            dir: None,
-            spans: None,
+            ..Default::default()
         }
     }
 
@@ -1166,17 +1150,13 @@ mod tests {
             layout_style: LayoutStyle::FinalDraftRtlBlock,
             font_preset: "vazirmatn".into(),
             paper_size: PaperSize::A4,
-            watermark_text: None,
             title_page: TitlePage {
                 title: "کافه نادری".into(),
                 subtitle: Some("نمایشنامه".into()),
                 author: "سارا مرادی".into(),
-                adaptor_or_translator: None,
                 contact: Some("info@example.ir".into()),
                 draft_date: Some("۱۴۰۵/۱۰/۰۱".into()),
-                copyright_note: None,
-                cast_list: None,
-                notes: None,
+                ..Default::default()
             },
             blocks: vec![
                 blk("b0", ElementKind::ActHeading, "پرده اول"),
@@ -1192,9 +1172,6 @@ mod tests {
                     id: "b9".into(),
                     kind: ElementKind::DualDialogue,
                     text: String::new(),
-                    scene_number: None,
-                    synopsis: None,
-                    color_tag: None,
                     dual_columns: Some(Box::new((
                         vec![
                             blk("dl1", ElementKind::Character, "سارا"),
@@ -1205,15 +1182,12 @@ mod tests {
                             blk("dr2", ElementKind::Dialogue, "صبر کن."),
                         ],
                     ))),
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 },
             ],
-            beats: vec![],
-            custom_smart_type: vec![],
             script_direction: ScriptDirection::Rtl,
             template_id: "final_draft_rtl_block".into(),
-            custom_template: None,
+            ..Default::default()
         }
     }
 

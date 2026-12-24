@@ -1205,21 +1205,53 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Replace editor content when docVersion increments (Open/New/Restore/Hygiene/Reorder)
+    // Replace editor content when docVersion increments (Open/New/Restore/Hygiene/Reorder/Alternates)
     useEffect(() => {
       const editor = editorRef.current;
       if (!editor || docVersion === lastLoadedVersionRef.current) return;
       lastLoadedVersionRef.current = docVersion;
+
+      const wasFocused = editor.isFocused;
+      const prevActive = getActiveScriptBlock(editor.state);
+      const prevBlockId = prevActive ? String(prevActive.node.attrs.id ?? "") : null;
+      const prevOffset = prevActive ? editor.state.selection.$from.parentOffset : 0;
+
       suppressUpdateRef.current = true;
       editor.commands.setContent(blocksToPmDoc(initialBlocks), false);
+      if (prevBlockId) {
+        let restoredPos: number | null = null;
+        editor.state.doc.descendants((node, pos) => {
+          if (restoredPos !== null) return false;
+          if (node.type.name === "scriptBlock" && String(node.attrs.id ?? "") === prevBlockId) {
+            const clampedOffset = Math.min(prevOffset, node.content.size);
+            restoredPos = pos + 1 + clampedOffset;
+            return false;
+          }
+          return true;
+        });
+        if (restoredPos !== null) {
+          try {
+            const tr = editor.state.tr
+              .setSelection(TextSelection.create(editor.state.doc, restoredPos))
+              .setMeta("addToHistory", false);
+            editor.view.dispatch(tr);
+            if (wasFocused) {
+              editor.view.focus();
+            }
+          } catch {
+            // Keep default selection if position cannot be restored
+          }
+        }
+      }
       suppressUpdateRef.current = false;
       setIsEmptyCanvas(
         initialBlocks.length <= 1 && (initialBlocks[0]?.text ?? "").trim().length === 0
       );
       closePopover();
       closeContextMenu();
+      emitActiveBlock(editor);
       emitSelectionMeta(editor);
-    }, [docVersion, initialBlocks, closePopover, closeContextMenu, emitSelectionMeta]);
+    }, [docVersion, initialBlocks, closePopover, closeContextMenu, emitActiveBlock, emitSelectionMeta]);
 
     // Update ZWNJ dot overlay visibility
     useEffect(() => {
@@ -1748,7 +1780,9 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
             <div className="sheet-header" aria-hidden="true">
               <span>{t.pageLabel(1)}</span>
               <span className="sheet-header-meta">
-                {formatNumber(pagination.total_pages, locale)}
+                {locale === "fa"
+                  ? `${formatNumber(pagination.total_pages, locale)} صفحه`
+                  : `${pagination.total_pages} ${pagination.total_pages === 1 ? "page" : "pages"}`}
               </span>
             </div>
           )}

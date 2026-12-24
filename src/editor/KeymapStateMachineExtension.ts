@@ -139,6 +139,8 @@ function nextKindOnTab(kind: ElementKind, isEmpty: boolean): ElementKind | null 
       return "action";
     case "stage_direction":
       return "character";
+    case "ghost_beat":
+      return "action";
     default:
       return null;
   }
@@ -158,6 +160,8 @@ function prevKindOnShiftTab(kind: ElementKind): ElementKind | null {
       return "character";
     case "stage_direction":
       return "scene_heading";
+    case "ghost_beat":
+      return "action";
     default:
       return null;
   }
@@ -341,6 +345,7 @@ export const KeymapStateMachineExtension = Extension.create<KeymapStateMachineOp
           this.editor,
           this.options.getMode() === "stage_play" ? "stage_direction" : "shot"
         ),
+      "Mod-8": () => setBlockKind(this.editor, "ghost_beat"),
       "Mod-d": () => toggleDualDialogue(this.editor),
       "Mod-b": () => toggleInlineMark(this.editor, "bold"),
       "Mod-i": () => toggleInlineMark(this.editor, "italic"),

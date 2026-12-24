@@ -26,6 +26,7 @@ fn kind_to_fdx(kind: ElementKind) -> &'static str {
         ElementKind::StageDirection => "Stage Direction",
         ElementKind::Transition => "Transition",
         ElementKind::Shot => "Shot",
+        ElementKind::GhostBeat => "Ghost Beat",
     }
 }
 
@@ -39,6 +40,7 @@ fn kind_from_fdx(s: &str) -> ElementKind {
         "Stage Direction" => ElementKind::StageDirection,
         "Transition" => ElementKind::Transition,
         "Shot" => ElementKind::Shot,
+        "Ghost Beat" => ElementKind::GhostBeat,
         _ => ElementKind::Action,
     }
 }
@@ -139,6 +141,9 @@ pub fn export_fdx(doc: &ScriptDocument) -> Result<String, CodecError> {
         .write_event(Event::Start(BytesStart::new("Content")))
         .map_err(|e| CodecError::Xml(e.to_string()))?;
     for block in &doc.blocks {
+        if block.kind == ElementKind::GhostBeat {
+            continue;
+        }
         if block.kind == ElementKind::DualDialogue {
             writer
                 .write_event(Event::Start(BytesStart::new("Paragraph")))
@@ -377,11 +382,7 @@ pub fn import_fdx(xml: &str) -> Result<ScriptDocument, CodecError> {
                             kind: kind_from_fdx(&current_para_type),
                             text: String::new(),
                             scene_number,
-                            synopsis: None,
-                            color_tag: None,
-                            dual_columns: None,
-                            dir: None,
-                            spans: None,
+                            ..Default::default()
                         });
                     }
                     b"SceneProperties" => {
@@ -479,12 +480,8 @@ pub fn import_fdx(xml: &str) -> Result<ScriptDocument, CodecError> {
                             id: Uuid::new_v4().to_string(),
                             kind: ElementKind::DualDialogue,
                             text: String::new(),
-                            scene_number: None,
-                            synopsis: None,
-                            color_tag: None,
                             dual_columns: Some(Box::new((left, right))),
-                            dir: None,
-                            spans: None,
+                            ..Default::default()
                         });
                     }
                     b"Content" => in_content = false,
@@ -516,11 +513,10 @@ pub fn import_fdx(xml: &str) -> Result<ScriptDocument, CodecError> {
         watermark_text,
         title_page,
         blocks,
-        beats: Vec::new(),
         custom_smart_type,
         script_direction: crate::model::ScriptDirection::Rtl,
         template_id: crate::model::default_template_id_for_layout(layout_style).to_string(),
-        custom_template: None,
+        ..Default::default()
     })
 }
 
@@ -572,12 +568,7 @@ mod tests {
             id: id.into(),
             kind,
             text: text.into(),
-            scene_number: None,
-            synopsis: None,
-            color_tag: None,
-            dual_columns: None,
-            dir: None,
-            spans: None,
+            ..Default::default()
         }
     }
 
@@ -598,8 +589,7 @@ mod tests {
                 contact: Some("a@b.ir".into()),
                 draft_date: Some("2026-12-22".into()),
                 copyright_note: Some("© ۱۴۰۵".into()),
-                cast_list: None,
-                notes: None,
+                ..Default::default()
             },
             blocks: vec![
                 blk("b0", ElementKind::ActHeading, "پرده اول"),
@@ -610,9 +600,7 @@ mod tests {
                     scene_number: Some("۱".into()),
                     synopsis: Some("دیدار <اول>".into()),
                     color_tag: Some("brass".into()),
-                    dual_columns: None,
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 },
                 blk("b2", ElementKind::Action, "نور روی \"میز\" می‌افتد."),
                 blk("b3", ElementKind::Character, "سارا"),
@@ -625,9 +613,6 @@ mod tests {
                     id: "b9".into(),
                     kind: ElementKind::DualDialogue,
                     text: String::new(),
-                    scene_number: None,
-                    synopsis: None,
-                    color_tag: None,
                     dual_columns: Some(Box::new((
                         vec![
                             blk("dl1", ElementKind::Character, "سارا"),
@@ -638,18 +623,16 @@ mod tests {
                             blk("dr2", ElementKind::Dialogue, "نمی‌توانم."),
                         ],
                     ))),
-                    dir: None,
-                    spans: None,
+                    ..Default::default()
                 },
             ],
-            beats: vec![],
             custom_smart_type: vec![
                 ("character".into(), "کافه‌چی".into()),
                 ("location".into(), "کافه نادری".into()),
             ],
             script_direction: crate::model::ScriptDirection::Rtl,
             template_id: "iranian_classic_inline".into(),
-            custom_template: None,
+            ..Default::default()
         };
 
         let xml = export_fdx(&doc).expect("export fdx");
