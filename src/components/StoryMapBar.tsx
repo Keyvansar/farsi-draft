@@ -55,6 +55,7 @@ export function StoryMapBar({
   return (
     <section
       className="story-map-bar"
+      data-tour="story-map"
       dir={dir}
       lang={locale}
       aria-label={isFa ? "نوار نقشه داستان و ریتم صحنه‌ها" : "Story Map Pacing Strip"}

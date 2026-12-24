@@ -252,7 +252,7 @@ export function TopToolbar(props: TopToolbarProps) {
       </div>
 
       {/* Group 2: Element, Mode, Template, Inline Marks & Paper */}
-      <div className="toolbar-group toolbar-group--grow">
+      <div className="toolbar-group toolbar-group--grow" data-tour="toolbar-format">
         <select
           aria-label={t.elementSelectLabel}
           className="tool-select tool-select--element"
@@ -364,7 +364,12 @@ export function TopToolbar(props: TopToolbarProps) {
 
       {/* Group 3: View Switcher & Writing Utilities */}
       <div className="toolbar-group">
-        <div className="segmented-control" role="tablist" aria-label={t.viewPaginated}>
+        <div
+          className="segmented-control"
+          role="tablist"
+          aria-label={t.viewPaginated}
+          data-tour="view-switcher"
+        >
           {(
             [
               ["paginated", t.viewPaginated],
@@ -387,6 +392,8 @@ export function TopToolbar(props: TopToolbarProps) {
         </div>
 
         <span className="toolbar-divider" aria-hidden="true" />
+
+        <div className="toolbar-group" data-tour="production-tools">
 
         <button
           type="button"
@@ -504,6 +511,7 @@ export function TopToolbar(props: TopToolbarProps) {
             <NotebookPen size={14} aria-hidden="true" />
           </button>
         )}
+        </div>
       </div>
     </header>
   );

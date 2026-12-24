@@ -1,8 +1,8 @@
-# Handoff — Farsi Draft (`فارسی‌درفت`)
-*Updated: 2026-12-24 02:50*
+# Handoff — Farsi Draft (`فارسی‌درفت`) — v0.7.0
+*Updated: 2026-12-24 04:25*
 
 ## 1. Current Goal
-Build **Farsi Draft (`فارسی‌درفت`)**, a bilingual (`fa` RTL default / `en` LTR) screenwriting (`فیلمنامه`) and stage-playwriting (`نمایشنامه`) desktop app in Rust (`Tauri v2`) + ProseMirror/TipTap + React 19 + embedded Typst PDF. **Phases 0–7 are implemented** — including the full 8-capability Studio Expansion (`v3` schema) across both the React/TypeScript workbench and the Rust (`farsi-draft-core` + `src-tauri`) desktop backend.
+Build **Farsi Draft (`فارسی‌درفت`) v0.7.0**, a bilingual (`fa` RTL default / `en` LTR) screenwriting (`فیلمنامه`) and stage-playwriting (`نمایشنامه`) desktop app in Rust (`Tauri v2`) + ProseMirror/TipTap + React 19 + embedded Typst PDF. **Phases 0–7, the deep audit bug-fix pass, and the audio-ready 11-step Interactive Tutorial are complete** across React/TypeScript and Rust (`farsi-draft-core` + `src-tauri`).
 
 ## 2. Completed & Verified (Phases 0–7)
 - **Toolchain (Windows desktop workstation):** `rustc 1.100.1`, `cargo 1.100.1` (`stable-x86_64-pc-windows-msvc`), VS 2022 Build Tools `17.14.47`, Windows 11 SDK `10.0.26100.0`, `node v24.16.0`, `pnpm 11.22.0`, Playwright `1.66.1` (`chromium-1260`).
@@ -26,10 +26,14 @@ Build **Farsi Draft (`فارسی‌درفت`)**, a bilingual (`fa` RTL default /
     - `codecs/{pdf_typst,docx,fdx,fountain,markdown}.rs` & `templates/script.typ`: Exhaustive `ElementKind::GhostBeat` arms, rehearsal-copy `include_ghost_beats` PDF styling, `export_batch_watermarked_pdfs` helper, and lossless Fountain/Markdown ghost-beat round-trips.
     - `src-tauri/src/commands.rs`: Extended `DocumentMetaPatch` with `deserialize_double_option` for explicit JSON `null` clears on optional fields, plus safe `export_batch_watermarked_pdfs` IPC command with `sanitize_filename_slug` + `validate_path`.
     - `e2e/farsi-draft.spec.ts`: Expanded to `16` Playwright + `@axe-core/playwright` WCAG 2.2 AA E2E tests covering Rewrite Craft & Production Suite workflows.
+- **v0.7.0 Polish — Deep Audit + Interactive Tutorial:**
+  - Fixed 10 audited bugs (batch PDF save-dialog/N×N loop, `Ctrl+Alt+A` caret preservation, `Ctrl+8` ghost-beat shortcut, `Ctrl+Alt+S` save-collision guard, immediate web persistence on Beat Board/Hygiene/Scene Reorder, omitted-scene exclusion in web analytics, `tag_categories` `null` reset in Rust IPC, Arabic `ي/ك` UI leak removal, sheet header total-page label, mobile Scene Navigator close button).
+  - Added bilingual 11-step interactive spotlight tutorial (`src/tutorial/tutorialSteps.ts`, `src/tutorial/tutorialGeometry.ts`, `src/components/InteractiveTutorial.tsx`) with chapter jump list, live workspace orchestration, Try-It actions, and audio-ready narration dock (`audio_key` + `script_fa`/`script_en` + `audio_src_fa`/`audio_src_en`).
+  - Version bumped to `0.7.0` in `package.json`, `Cargo.toml`, `src-tauri/tauri.conf.json`, and bilingual About copy.
 - **Verified in Web/Node Container (Rust `cargo` runs on Windows workstation):**
-  - Frontend pure-logic unit tests (`npx --yes tsx --test tests/*.test.ts`) → passing.
+  - `26/26` frontend unit tests (`npx --yes tsx --test tests/*.test.ts`) → passing.
   - TypeScript strict check (`npx tsc --noEmit`) & Vite production build (`npm run build`) → passing cleanly.
-  - Live browser verification in headless Chromium (desktop `1440x900` + mobile `390x844`) → 0 console errors, 0 overflow.
+  - Live browser verification in headless Chromium (desktop `1440x900` + mobile `390x844`, Persian RTL Light + English LTR Dark) → 0 console errors, 0 overflow.
 
 ## 3. Key Files & Symbols
 - `crates/farsi-draft-core/src/{fonts,model,settings,persian,smart_type,pagination,analytics,storage}.rs`

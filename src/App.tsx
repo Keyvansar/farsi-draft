@@ -29,6 +29,15 @@ import { FindReplaceBar } from "./components/FindReplaceBar";
 import { StatusBar } from "./components/StatusBar";
 import { CommandPalette, type PaletteCommandItem } from "./components/CommandPalette";
 import { StudioInspector, type InspectorTab } from "./components/StudioInspector";
+import { InteractiveTutorial } from "./components/InteractiveTutorial";
+import {
+  clampStepIndex,
+  loadTutorialProgress,
+  saveTutorialProgress,
+  TUTORIAL_STEPS,
+  type TutorialTryActionId,
+  type TutorialWorkspaceSetup,
+} from "./tutorial/tutorialSteps";
 
 const IndexCardsView = lazy(() =>
   import("./components/IndexCardsView").then((m) => ({ default: m.IndexCardsView }))
@@ -105,12 +114,20 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTabKey>("styles");
   const [smartTypeOpen, setSmartTypeOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialStepIndex, setTutorialStepIndex] = useState(() =>
+    loadTutorialProgress().lastStepIndex
+  );
+  const [tutorialCompletedIds, setTutorialCompletedIds] = useState<string[]>(
+    () => loadTutorialProgress().completedStepIds
+  );
   const [activeMarks, setActiveMarks] = useState<InlineMark[]>([]);
   const [, setActiveBlockDir] = useState<BlockDirection | null>(null);
 
   const editorRef = useRef<ScriptEditorHandle | null>(null);
   const navToggleRef = useRef<HTMLButtonElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const savedTourWorkspaceRef = useRef<TutorialWorkspaceSetup | null>(null);
 
   const locale: Locale = appSettings.locale;
   const theme: ThemeMode = appSettings.theme;
@@ -487,6 +504,165 @@ export function App() {
     return false;
   }, [activeBlockId, doc]);
 
+  const restoreTourWorkspace = useCallback(() => {
+    const saved = savedTourWorkspaceRef.current;
+    savedTourWorkspaceRef.current = null;
+    if (!saved) return;
+    if (saved.viewMode) setViewMode(saved.viewMode);
+    if (typeof saved.navigatorOpen === "boolean") setNavigatorOpen(saved.navigatorOpen);
+    if (typeof saved.inspectorOpen === "boolean") setInspectorOpen(saved.inspectorOpen);
+    if (saved.inspectorTab) setInspectorTab(saved.inspectorTab);
+    if (typeof saved.tagModeActive === "boolean") setTagModeActive(saved.tagModeActive);
+    const settingsPatch: Partial<AppSettings> = {};
+    if (typeof saved.storyMapOpen === "boolean") {
+      settingsPatch.story_map_open = saved.storyMapOpen;
+    }
+    if (saved.splitPaneMode) {
+      settingsPatch.split_pane_mode = saved.splitPaneMode;
+    }
+    if (Object.keys(settingsPatch).length > 0) {
+      updateAppSettings(settingsPatch);
+    }
+  }, [updateAppSettings]);
+
+  const handleOpenTutorial = useCallback(
+    (startIndex?: number) => {
+      if (!savedTourWorkspaceRef.current) {
+        savedTourWorkspaceRef.current = {
+          viewMode,
+          navigatorOpen,
+          storyMapOpen,
+          splitPaneMode,
+          inspectorOpen,
+          inspectorTab,
+          tagModeActive,
+        };
+      }
+      setCommandPaletteOpen(false);
+      setSettingsOpen(false);
+      setShortcutsOpen(false);
+      setExportOpen(false);
+      setFormatAssistantOpen(false);
+      setAnalyticsOpen(false);
+
+      const saved = loadTutorialProgress();
+      const initialIdx =
+        typeof startIndex === "number"
+          ? clampStepIndex(startIndex)
+          : saved.completed
+          ? 0
+          : clampStepIndex(saved.lastStepIndex);
+      const firstId = TUTORIAL_STEPS[initialIdx]?.id;
+      const nextCompleted = firstId
+        ? Array.from(new Set([...saved.completedStepIds, firstId]))
+        : saved.completedStepIds;
+      setTutorialStepIndex(initialIdx);
+      setTutorialCompletedIds(nextCompleted);
+      saveTutorialProgress({
+        completed: saved.completed,
+        lastStepIndex: initialIdx,
+        completedStepIds: nextCompleted,
+      });
+      setTutorialOpen(true);
+    },
+    [
+      inspectorOpen,
+      inspectorTab,
+      navigatorOpen,
+      splitPaneMode,
+      storyMapOpen,
+      tagModeActive,
+      viewMode,
+    ]
+  );
+
+  const handleTutorialStepChange = useCallback((nextIndex: number) => {
+    const clamped = clampStepIndex(nextIndex);
+    const stepId = TUTORIAL_STEPS[clamped]?.id;
+    setTutorialStepIndex(clamped);
+    setTutorialCompletedIds((prev) => {
+      const merged = stepId ? Array.from(new Set([...prev, stepId])) : prev;
+      const existing = loadTutorialProgress();
+      saveTutorialProgress({
+        completed: existing.completed,
+        lastStepIndex: clamped,
+        completedStepIds: merged,
+      });
+      return merged;
+    });
+  }, []);
+
+  const handleTutorialWorkspaceSetup = useCallback(
+    (setup: TutorialWorkspaceSetup) => {
+      if (setup.viewMode) setViewMode(setup.viewMode);
+      if (typeof setup.navigatorOpen === "boolean") setNavigatorOpen(setup.navigatorOpen);
+      if (typeof setup.inspectorOpen === "boolean") setInspectorOpen(setup.inspectorOpen);
+      if (setup.inspectorTab) setInspectorTab(setup.inspectorTab);
+      if (typeof setup.tagModeActive === "boolean") setTagModeActive(setup.tagModeActive);
+      const patch: Partial<AppSettings> = {};
+      if (typeof setup.storyMapOpen === "boolean") patch.story_map_open = setup.storyMapOpen;
+      if (setup.splitPaneMode) patch.split_pane_mode = setup.splitPaneMode;
+      if (Object.keys(patch).length > 0) updateAppSettings(patch);
+    },
+    [updateAppSettings]
+  );
+
+  const handleCloseTutorial = useCallback(() => {
+    setTutorialOpen(false);
+    restoreTourWorkspace();
+  }, [restoreTourWorkspace]);
+
+  const handleCompleteTutorial = useCallback(() => {
+    const allIds = TUTORIAL_STEPS.map((s) => s.id);
+    setTutorialCompletedIds(allIds);
+    saveTutorialProgress({
+      completed: true,
+      lastStepIndex: 0,
+      completedStepIds: allIds,
+    });
+    setTutorialOpen(false);
+    restoreTourWorkspace();
+    showToast(
+      locale === "fa"
+        ? "راهنمای تعاملی با موفقیت کامل شد. هر زمان خواستید از منوی راهنما دوباره باز کنید."
+        : "Interactive tour completed. Replay anytime from the Help menu."
+    );
+  }, [locale, restoreTourWorkspace, showToast]);
+
+  const handleTutorialTryAction = useCallback(
+    (actionId: TutorialTryActionId) => {
+      if (actionId === "focus-editor") {
+        setViewMode("paginated");
+        const firstEditable = doc?.blocks.find(
+          (b) => b.kind === "dialogue" || b.kind === "action"
+        );
+        if (firstEditable) {
+          editorRef.current?.focusBlockById(firstEditable.id);
+        }
+      } else if (actionId === "open-beat-board") {
+        setViewMode("beat_board");
+      } else if (actionId === "toggle-story-map") {
+        updateAppSettings({ story_map_open: true });
+      } else if (actionId === "open-inspector-revisions") {
+        setInspectorOpen(true);
+        setInspectorTab("revisions");
+      } else if (actionId === "open-format-assistant") {
+        setTutorialOpen(false);
+        restoreTourWorkspace();
+        setFormatAssistantOpen(true);
+      } else if (actionId === "open-command-palette") {
+        setTutorialOpen(false);
+        restoreTourWorkspace();
+        setCommandPaletteOpen(true);
+      } else if (actionId === "open-export") {
+        setTutorialOpen(false);
+        restoreTourWorkspace();
+        setExportOpen(true);
+      }
+    },
+    [doc, restoreTourWorkspace, updateAppSettings]
+  );
+
   const paletteCommands = useMemo<PaletteCommandItem[]>(() => {
     const isFa = locale === "fa";
     const kb = appSettings.keybindings;
@@ -717,11 +893,19 @@ export function App() {
         shortcut: "Alt+4",
         action: () => setViewMode("beat_board"),
       },
+      {
+        id: "cmd-interactive-tutorial",
+        group: "command",
+        label: isFa ? "شروع راهنمای تعاملی فارسی‌درفت" : "Start Interactive Tutorial",
+        keywords: "tutorial tour guide onboarding help راهنما آموزش تور آشنایی",
+        action: () => handleOpenTutorial(),
+      },
     ];
   }, [
     activeBlockId,
     appSettings.keybindings,
     handleOpenDialogueTuner,
+    handleOpenTutorial,
     handleRunHygiene,
     handleSetSplitPaneMode,
     handleStoreAlternate,
@@ -846,6 +1030,7 @@ export function App() {
         }}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenAbout={() => setShortcutsOpen(true)}
+        onOpenTutorial={() => handleOpenTutorial()}
       />
 
       <TopToolbar
@@ -1052,6 +1237,7 @@ export function App() {
 
                 <div
                   className="split-pane split-pane-secondary"
+                  data-tour="split-pane"
                   style={{ flexBasis: `${100 - splitRatio}%` }}
                 >
                   <div className="split-pane-header">
@@ -1448,6 +1634,19 @@ export function App() {
           />
         </Suspense>
       )}
+
+      <InteractiveTutorial
+        open={tutorialOpen}
+        stepIndex={tutorialStepIndex}
+        completedStepIds={tutorialCompletedIds}
+        locale={locale}
+        dir={dir}
+        onStepChange={handleTutorialStepChange}
+        onApplyWorkspaceSetup={handleTutorialWorkspaceSetup}
+        onTryAction={handleTutorialTryAction}
+        onComplete={handleCompleteTutorial}
+        onClose={handleCloseTutorial}
+      />
     </div>
   );
 }

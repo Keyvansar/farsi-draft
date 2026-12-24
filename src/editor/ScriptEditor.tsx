@@ -1766,6 +1766,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       >
         <div
           className="script-sheet"
+          data-tour="script-canvas"
           dir={effectiveScriptDir}
           data-layout-style={preset.style}
           data-font-preset={fontPreset}

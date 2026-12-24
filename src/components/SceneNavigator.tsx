@@ -128,6 +128,7 @@ export function SceneNavigator({
       />
       <aside
         className="scene-navigator"
+        data-tour="scene-navigator"
         dir={dir}
         lang={locale}
         aria-label={t.navigatorTitle}

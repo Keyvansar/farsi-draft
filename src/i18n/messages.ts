@@ -728,7 +728,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     shortcutsTitle: "کلیدهای میانبر",
     aboutTitle: "درباره فارسی‌درفت",
     aboutDescription:
-      "نسخه ۰.۱.۰ — ویرایشگر دوزبانه فیلمنامه و نمایشنامه با حروف‌چینی بومی فارسی (Typst PDF) و خروجی راست‌به‌چپ Word (DOCX).",
+      "نسخه ۰.۷.۰ — ویرایشگر دوزبانه فیلمنامه و نمایشنامه با حروف‌چینی بومی فارسی (Typst PDF) و خروجی راست‌به‌چپ Word (DOCX).",
     shortcutsGroupFile: "فایل",
     shortcutsGroupEdit: "ویرایش",
     shortcutsGroupNav: "ناوبری و نما",
@@ -1060,7 +1060,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     shortcutsTitle: "Keyboard Shortcuts",
     aboutTitle: "About Farsi Draft",
     aboutDescription:
-      "v0.1.0 — Bilingual Persian/English screenwriting studio with offline Typst PDF and native RTL Word (DOCX) export.",
+      "v0.7.0 — Bilingual Persian/English screenwriting studio with offline Typst PDF and native RTL Word (DOCX) export.",
     shortcutsGroupFile: "File",
     shortcutsGroupEdit: "Edit",
     shortcutsGroupNav: "Navigation & View",

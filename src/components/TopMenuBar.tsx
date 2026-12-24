@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Globe, Moon, Settings, Sun } from "lucide-react";
+import { Check, Globe, GraduationCap, Moon, Settings, Sun } from "lucide-react";
 import type {
   BlockDirection,
   ElementKind,
@@ -100,6 +100,7 @@ export interface TopMenuBarProps {
   onPaste?: () => void;
   onSelectAll?: () => void;
   onOpenAbout?: () => void;
+  onOpenTutorial?: () => void;
 }
 
 type MenuId =
@@ -887,6 +888,20 @@ export function TopMenuBar(props: TopMenuBarProps) {
         id: "help",
         label: t.menuHelp,
         entries: [
+          ...(props.onOpenTutorial
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "help-tutorial",
+                  label:
+                    locale === "fa"
+                      ? "راهنمای تعاملی (تور آشنایی)"
+                      : "Interactive Tutorial",
+                  onSelect: props.onOpenTutorial,
+                },
+                { kind: "separator" as const, id: "sep-help-1" },
+              ]
+            : []),
           {
             kind: "item",
             id: "help-shortcuts",
@@ -1005,7 +1020,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
   };
 
   return (
-    <div ref={rootRef} className="top-menu-bar" dir={dir} lang={locale}>
+    <div ref={rootRef} className="top-menu-bar" data-tour="menu-bar" dir={dir} lang={locale}>
       <div className="menu-bar-menus">
         <span className="brand-mark">{t.appName}</span>
         <span className="toolbar-divider" aria-hidden="true" />
@@ -1089,6 +1104,23 @@ export function TopMenuBar(props: TopMenuBarProps) {
       </div>
 
       <div className="menu-bar-utilities">
+        {props.onOpenTutorial && (
+          <button
+            type="button"
+            className="tool-btn"
+            aria-label={locale === "fa" ? "راهنمای تعاملی" : "Interactive Tour"}
+            title={
+              locale === "fa"
+                ? "شروع راهنمای تعاملی بخش‌های برنامه"
+                : "Start interactive feature tour"
+            }
+            onClick={props.onOpenTutorial}
+          >
+            <GraduationCap size={14} aria-hidden="true" />
+            <span>{locale === "fa" ? "راهنما" : "Tour"}</span>
+          </button>
+        )}
+
         <button
           type="button"
           className="tool-btn tool-btn--icon"

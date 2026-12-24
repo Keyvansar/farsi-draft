@@ -73,7 +73,7 @@ export function StatusBar({
     : 0;
 
   return (
-    <footer className="status-bar" dir={dir} lang={locale}>
+    <footer className="status-bar" data-tour="status-bar" dir={dir} lang={locale}>
       <div className="status-group">
         <span className="status-accent">{ELEMENT_LABELS[locale][activeElement]}</span>
         {templateName && (

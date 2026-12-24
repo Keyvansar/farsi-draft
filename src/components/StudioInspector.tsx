@@ -236,6 +236,7 @@ export function StudioInspector({
   return (
     <aside
       className="studio-inspector"
+      data-tour="studio-inspector"
       dir={dir}
       aria-label={isFa ? "بازرس استودیو" : "Studio Inspector"}
     >
