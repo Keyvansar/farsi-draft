@@ -9,7 +9,8 @@
     "preview": "vite preview --port 1420 --strictPort",
     "tauri": "tauri",
     "test:e2e": "playwright test",
-    "audit:ui": "node \"C:/Users/keyva/.gemini/config/skills/building-bilingual-ui/scripts/audit-ui.mjs\" src --tokens src/styles/tokens.dtcg.json"
+    "test:unit": "tsx --test tests/*.test.ts",
+    "audit:ui": "node scripts/run-audit-ui.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",
@@ -27,6 +28,7 @@
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.3",
     "vite": "^6.1.0"
   }
