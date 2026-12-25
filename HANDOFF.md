@@ -1,8 +1,8 @@
 # Handoff — Farsi Draft (`فارسی‌درفت`) — v0.9.0
-*Updated: 2026-12-25 08:57*
+*Updated: 2026-12-25 09:00*
 
 ## 1. Current Goal
-Build **Farsi Draft (`فارسی‌درفت`) v0.9.0**, a bilingual (`fa` RTL default / `en` LTR) screenwriting (`فیلمنامه`) and stage-playwriting (`نمایشنامه`) desktop app in Rust (`Tauri v2`) + ProseMirror/TipTap + React 19 + embedded Typst PDF. **All 4 v0.9.0 workstreams are implemented and verified green locally (uncommitted working tree; not yet pushed or rebuilt as a release `.exe`).**
+Build **Farsi Draft (`فارسی‌درفت`) v0.9.0**, a bilingual (`fa` RTL default / `en` LTR) screenwriting (`فیلمنامه`) and stage-playwriting (`نمایشنامه`) desktop app in Rust (`Tauri v2`) + ProseMirror/TipTap + React 19 + embedded Typst PDF. **All 4 v0.9.0 workstreams are complete, verified green locally, committed (`747387c`), rebuilt (`52.65 MB` release binary), and pushed to `origin/main`.**
 
 ## 2. Completed & Verified (v0.9.0)
 - **WS1 — Font Diagnostics (`validate_template_fonts`):**
@@ -31,6 +31,7 @@ Build **Farsi Draft (`فارسی‌درفت`) v0.9.0**, a bilingual (`fa` RTL de
 - `pnpm audit:ui` → **`Audit PASSED | Files: 45 | P0: 0 | P1: 0 | P2: 0`**.
 - `pnpm build` (`tsc && vite build`) → **`0` errors, `0` chunk warnings**.
 - `pnpm test:e2e --reporter=line` → **`17 passed` + new v0.9.0 test `1 passed (8.8s)` (`18/18` green; WCAG 2.2 AA Axe checks green)**.
+- **Release Binary & Commit:** `747387c` (`feat: v0.9.0 font diagnostics, Typst SVG preview, multi-page sheets, and storage/template hardening`); `target/release/farsi-draft.exe` rebuilt via `pnpm tauri build --no-bundle` (`v0.9.0`, **`52.65 MB`**, `55,211,008` bytes, `2026-12-25 09:00:29`).
 
 ## 4. Key Files & Symbols
 - **Rust Core (`crates/farsi-draft-core/`):** `Cargo.toml` (`typst-svg = "=0.15.1"`), `src/fonts.rs` (`validate_template_fonts`), `src/codecs/pdf_typst.rs` (`render_page_preview_svg`, `PagePreviewSvg`, `PREVIEW_CACHE`), `src/storage.rs` (incremental upserts), `src/analytics.rs` (`ScriptAnalytics.paper_size`).
@@ -39,7 +40,7 @@ Build **Farsi Draft (`فارسی‌درفت`) v0.9.0**, a bilingual (`fa` RTL de
 - **Tests & CI:** `tests/templates.test.ts`, `e2e/farsi-draft.spec.ts`, `.github/workflows/ci.yml`.
 
 ## 5. Open Issues / Blockers
-- **None.** Uncommitted working tree ready for review, commit, optional `pnpm tauri build --no-bundle` release binary rebuild, and push to `origin/main`.
+- **None.** v0.9.0 is committed, rebuilt, and pushed to `origin/main`.
 
 ## 6. Run / Test Commands
 Prepend Cargo bin in fresh PowerShell sessions: `$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"`
@@ -51,4 +52,4 @@ Prepend Cargo bin in fresh PowerShell sessions: `$env:Path = "$env:USERPROFILE\.
 - Rebuild release binary: `pnpm tauri build --no-bundle`
 
 ## 7. Immediate Next Step
-Review/commit v0.9.0 changes, optionally rebuild `target/release/farsi-draft.exe` via `pnpm tauri build --no-bundle`, push to `origin/main`, and confirm GitHub Actions CI passes on `v0.9.0`.
+Confirm GitHub Actions CI (`frontend`, `rust-core`, `rust-workspace-windows`) passes on `v0.9.0` (including the `actions/checkout@v5` and `actions/setup-node@v5` upgrades), then plan the next milestone from `docs/audit-and-roadmap.md`.
