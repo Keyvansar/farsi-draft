@@ -18,10 +18,11 @@
   z-index: 30;
   flex-shrink: 0;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  row-gap: var(--space-1);
+  column-gap: 6px;
   min-block-size: 46px;
   padding-inline: var(--space-2);
   padding-block: var(--space-1);
@@ -34,7 +35,6 @@
   flex-wrap: nowrap;
   align-items: center;
   gap: 3px;
-  min-inline-size: 0;
   flex-shrink: 0;
 }
 
@@ -1950,13 +1950,13 @@
 
 @media (max-width: 1199px) {
   .top-toolbar {
-    flex-wrap: wrap;
-    row-gap: var(--space-1);
     min-block-size: 44px;
   }
 
   .toolbar-group {
     flex-wrap: wrap;
+    min-inline-size: 0;
+    max-inline-size: 100%;
   }
 
   .status-kbd-compact {

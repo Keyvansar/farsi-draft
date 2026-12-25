@@ -120,7 +120,7 @@ export function ExportModal({
         setResult({
           path:
             locale === "fa"
-              ? `${formatNumber(batchRecipients.length, locale)} نسخه مجزا (${res.path})`
+              ? `${formatNumber(batchRecipients.length, locale)} نسخه با واترمارک اختصاصی (${res.path})`
               : `${batchRecipients.length} watermarked copies (${res.path})`,
           byte_len: res.byte_len,
         });
