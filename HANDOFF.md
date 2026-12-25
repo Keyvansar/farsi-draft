@@ -1,8 +1,8 @@
 # Handoff — Farsi Draft (`فارسی‌درفت`) — v0.8.0
-*Updated: 2026-12-25 04:05*
+*Updated: 2026-12-25 08:35*
 
 ## 1. Current Goal
-Build **Farsi Draft (`فارسی‌درفت`) v0.8.0**, a bilingual (`fa` RTL default / `en` LTR) screenwriting (`فیلمنامه`) and stage-playwriting (`نمایشنامه`) desktop app in Rust (`Tauri v2`) + ProseMirror/TipTap + React 19 + embedded Typst PDF. **All four v0.8.0 workstreams (WS1–WS4) are complete and verified green on `main`.**
+Build **Farsi Draft (`فارسی‌درفت`) v0.8.0**, a bilingual (`fa` RTL default / `en` LTR) screenwriting (`فیلمنامه`) and stage-playwriting (`نمایشنامه`) desktop app in Rust (`Tauri v2`) + ProseMirror/TipTap + React 19 + embedded Typst PDF. **v0.8.0 is complete, verified green, rebuilt (`51.54 MB` release binary), and pushed to `origin/main` (`b43efbc`).**
 
 ## 2. Completed & Verified
 - **Pre-v0.8 Committed on `main`:**
@@ -19,7 +19,7 @@ Build **Farsi Draft (`فارسی‌درفت`) v0.8.0**, a bilingual (`fa` RTL de
 - **WS3 — Tiered FDX/DOCX Round-Trip + Zip-Bomb Guards (`d39ec02`):**
   - `crates/farsi-draft-core/src/codecs/docx.rs`: streaming decompression validation across all zip entries (`20 MB` cap, `100:1` ratio cap above `1 MB` floor), Tier 1 interop (`FDCast`/`FDNotes`, `TextSpan`, `dir`), and Tier 2 lossless `farsi-draft/metadata.json` sidecar with FNV-1a external-edit reconciliation.
   - `crates/farsi-draft-core/src/codecs/fdx.rs`: Tier 1 interop (`FarsiDraftDir`, `Omitted`, `Style` spans, `CastList`/`Notes`, `FarsiDraftDualCol` exact dual-column split) and Tier 2 `<FarsiDraftSnapshot>` lossless round-trip with external-edit detection.
-- **WS4 — Rolling Crash Recovery + `0.8.0` Bump (this commit):**
+- **WS4 — Rolling Crash Recovery + `0.8.0` Bump (`b43efbc`):**
   - `crates/farsi-draft-core/src/storage.rs`: added `RecoveryStore` (3-slot rolling ring + `recovery.json` manifest, WAL checkpoint + `DELETE` journal switch before Windows atomic rename, corrupt-slot fallback).
   - `src-tauri/src/{commands.rs,lib.rs}`: wired `<app_data_dir>/recovery`, wrote rolling checkpoints on untitled `save_project(None, ...)` (keeping `dirty = true`), cleared on explicit save, exposed `check_recovery`, `restore_recovery`, `discard_recovery`.
   - Frontend (`src/ipc/{types,client,browserFallback}.ts`, `src/hooks/useProjectSession.ts`, `src/components/StatusBar.tsx`, `src/i18n/messages.ts`, `src/App.tsx`, `src/styles/workbench.css`): `draft` save status (`ذخیره موقت`), accessible bilingual `.recovery-banner`, and Playwright E2E + Axe check.
@@ -31,6 +31,11 @@ Build **Farsi Draft (`فارسی‌درفت`) v0.8.0**, a bilingual (`fa` RTL de
   - `pnpm build` (`tsc && vite build`) → **`0` errors, `0` chunk warnings**.
   - `pnpm test:e2e --reporter=line` → **`16 passed` + `1 passed (5.2s)`** after `addInitScript` fix on new crash-recovery test (`17/17` green; WCAG 2.2 AA Axe checks green).
 
+- **Release Binary & Remote Sync (2026-12-25 08:29):**
+  - `target/release/farsi-draft.exe` rebuilt via `pnpm tauri build --no-bundle` (`v0.8.0`, **`51.54 MB`**, `2026-12-25 08:29:45`).
+  - Pushed `5eb7aa9..b43efbc` to `origin/main` (`0` unpushed commits; clean working tree prior to this `HANDOFF.md` update).
+  - Disk status: `C:` has **`12.73 GB` free** (`target/debug` currently **`5.96 GB`**; optional cleanup: `Remove-Item -Recurse -Force target/debug`).
+
 ## 3. Key Files & Symbols
 - **CI:** `.github/workflows/ci.yml`, `scripts/run-audit-ui.mjs`, `package.json`.
 - **Rust Core (`crates/farsi-draft-core/`):** `src/{fonts,pagination,storage}.rs`, `src/codecs/{pdf_typst,docx,fdx}.rs`, `templates/script.typ`.
@@ -38,8 +43,8 @@ Build **Farsi Draft (`فارسی‌درفت`) v0.8.0**, a bilingual (`fa` RTL de
 - **Frontend (`src/`):** `ipc/{types,client,browserFallback}.ts`, `hooks/useProjectSession.ts`, `components/StatusBar.tsx`, `i18n/messages.ts`, `App.tsx`, `styles/workbench.css`.
 
 ## 4. Open Issues / Blockers
-- **Stale Release Binary:** `target/release/farsi-draft.exe` still reflects pre-terminology `45a579d`. Rebuild with `pnpm tauri build --no-bundle` when ready to ship v0.8.0 desktop binary.
-- **Unpushed Commits:** Local `main` is ahead of `origin/main` (commits `45a579d` through v0.8.0).
+- **Remote CI Verification:** Confirm the first GitHub Actions run of `.github/workflows/ci.yml` on `b43efbc` passes cleanly on Linux and Windows runners.
+- **No Local Blockers:** All local test, audit, build, and release-binary checks are green (`80` Rust, `26` TS unit, `audit-ui` P0/P1/P2 = 0, `pnpm build` clean, `17/17` Playwright E2E + Axe).
 
 ## 5. Run / Test Commands
 Prepend Cargo bin in fresh PowerShell sessions: `$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"`
@@ -51,4 +56,8 @@ Prepend Cargo bin in fresh PowerShell sessions: `$env:Path = "$env:USERPROFILE\.
 - Rebuild release binary: `pnpm tauri build --no-bundle`
 
 ## 6. Immediate Next Step
-Optionally rebuild `target/release/farsi-draft.exe` (`pnpm tauri build --no-bundle`) and push `main` (`git push`), or start **v0.9** planning in a fresh chat with `@HANDOFF.md` (e.g., true multi-page visual sheets in `PaginatedCanvasLayout.tsx`, live Typst SVG print preview, font-diagnostics banner in `ExportModal`/`SettingsModal`).
+Verify the GitHub Actions CI run on `b43efbc`, then start **v0.9.0** in a fresh chat with `@HANDOFF.md`:
+1. **Font Diagnostics (`validate_template_fonts`)** — detect missing OS fonts (`B Lotus`, `Calibri`, etc.) and show a non-blocking fallback banner in `ExportModal` and `SettingsModal`.
+2. **Live Typst SVG Print Preview (`render_page_preview_svg`)** — fast offline Typst page preview in Studio Inspector.
+3. **True Multi-Page Visual Sheets + Running Headers (`PaginatedCanvasLayout.tsx`)** — discrete elevated paper sheets with per-page margins, running headers (title, draft date, revision color, page #), and `(ادامه دارد)` / `(ادامه)` indicators.
+4. **Incremental SQLite Upserts, Dynamic Paper-Size Analytics Label & Template Schema Validation** — block-level diff upserts in `storage.rs`, dynamic `A4`/`Letter` label in analytics, and numeric-bounds validation for imported `.fdtpl.json` in `SettingsModal.tsx`.
