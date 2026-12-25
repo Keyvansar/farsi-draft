@@ -179,7 +179,7 @@ export function CommandPalette({
         className="command-palette"
         role="dialog"
         aria-modal="true"
-        aria-label={isFa ? "پالت دستورها" : "Command Palette"}
+        aria-label={isFa ? "جست‌وجوی سریع" : "Command Palette"}
       >
         <div className="command-palette-header">
           <Search size={16} aria-hidden="true" className="command-palette-search-icon" />

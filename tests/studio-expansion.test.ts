@@ -221,7 +221,7 @@ describe("5. Mode-Aware Production Tagging & Breakdown Reports", () => {
     const csv = exportBreakdownCsv(report, "fa");
     assert.ok(csv.includes("چراغ نفتی"));
     const md = exportBreakdownMarkdown(report, "سایه‌های شب", "fa");
-    assert.ok(md.includes("# گزارش تفکیک تولید"));
+    assert.ok(md.includes("# فهرست عوامل و لوازم صحنه"));
     assert.ok(md.includes("چراغ نفتی"));
   });
 });

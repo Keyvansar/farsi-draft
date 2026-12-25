@@ -68,7 +68,7 @@ export function FormatAssistantModal({
     >
       <div className="dialog-header">
         <h2 id="format-assistant-heading" className="dialog-title">
-          {isFa ? "دستیار قالب‌بندی و بازبینی خودکار" : "Format Assistant"}
+          {isFa ? "بازبینی خودکار ساختار" : "Format Assistant"}
         </h2>
         <button
           type="button"

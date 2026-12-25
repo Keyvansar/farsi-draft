@@ -426,7 +426,7 @@ function buildStudioOverlayDecorations(
             addBtn.textContent = "+";
             addBtn.setAttribute(
               "aria-label",
-              widgetLocale === "fa" ? "افزودن برداشت جایگزین جدید" : "Add new alternate take"
+              widgetLocale === "fa" ? "افزودن متن جایگزین جدید" : "Add new alternate take"
             );
 
             const delBtn = document.createElement("button");
@@ -644,10 +644,10 @@ const CONTEXT_MENU_LABELS = {
     character: "شخصیت",
     parenthetical: "حالت بیان",
     dialogue: "دیالوگ",
-    stage_direction: "توضیح صحنه (تئاتر)",
-    transition: "انتقال",
+    stage_direction: "توضیح اجرایی",
+    transition: "انتقال صحنه",
     shot: "نما",
-    ghost_beat: "خط ضرب‌آهنگ (غیرچاپی)",
+    ghost_beat: "یادداشت خطی (در چاپ نمی‌آید)",
     bold: "ضخیم",
     italic: "کج",
     underline: "زیرخط",
@@ -658,8 +658,8 @@ const CONTEXT_MENU_LABELS = {
     dirRtl: "راست‌به‌چپ",
     dirLtr: "چپ‌به‌راست",
     cut: "برش",
-    copy: "رونوشت",
-    paste: "چسباندن",
+    copy: "کپی",
+    paste: "جای‌گذاری",
   },
   en: {
     menuLabel: "Editor context menu",
@@ -1963,7 +1963,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
                     if (id) onRequestAddNote(id);
                   }}
                 >
-                  <span>{locale === "fa" ? "افزودن یادداشت روی این بند" : "Add Note on Block"}</span>
+                  <span>{locale === "fa" ? "افزودن یادداشت روی این پاراگراف" : "Add Note on Block"}</span>
                 </button>
               </li>
             )}
@@ -1987,7 +1987,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
                   >
                     <span>
                       {locale === "fa"
-                        ? "ذخیره برداشت جایگزین (Alternate)"
+                        ? "افزودن متن جایگزین"
                         : "Store Alternate Take"}
                     </span>
                   </button>
@@ -2005,7 +2005,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
                       }}
                     >
                       <span>
-                        {locale === "fa" ? "برداشت جایگزین بعدی" : "Cycle Next Alternate"}
+                        {locale === "fa" ? "متن جایگزین بعدی" : "Cycle Next Alternate"}
                       </span>
                     </button>
                   </li>
@@ -2046,10 +2046,10 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
                   <span>
                     {contextMenu.hasBookmark
                       ? locale === "fa"
-                        ? "حذف نشانک این بند"
+                        ? "حذف نشانک این پاراگراف"
                         : "Remove Bookmark"
                       : locale === "fa"
-                      ? "نشانک‌گذاری این بند"
+                      ? "نشانک‌گذاری این پاراگراف"
                       : "Bookmark Block"}
                   </span>
                 </button>
@@ -2072,7 +2072,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
                   >
                     <span>
                       {locale === "fa"
-                        ? "فشرده‌سازی فاصله بند (Cheat -)"
+                        ? "فشرده‌کردن فاصله خط"
                         : "Tighten Block Spacing (-)"}
                     </span>
                   </button>
@@ -2091,7 +2091,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
                   >
                     <span>
                       {locale === "fa"
-                        ? "گسترش فاصله بند (Cheat +)"
+                        ? "بازکردن فاصله خط"
                         : "Loosen Block Spacing (+)"}
                     </span>
                   </button>
@@ -2109,7 +2109,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
                       }}
                     >
                       <span>
-                        {locale === "fa" ? "بازنشانی فاصله بند" : "Reset Block Spacing"}
+                        {locale === "fa" ? "بازنشانی فاصله خط" : "Reset Block Spacing"}
                       </span>
                     </button>
                   </li>

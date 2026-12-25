@@ -368,7 +368,7 @@ export function App() {
         handleStoreAlternate(activeBlockId);
         showToast(
           locale === "fa"
-            ? "برداشت جایگزین (Alternate) ذخیره شد."
+            ? "متن جایگزین ذخیره شد."
             : "Alternate take stored."
         );
       } else if (matchesShortcut(e, kb.toggleBookmark)) {
@@ -701,8 +701,8 @@ export function App() {
         group: "command",
         label: isFa
           ? typewriterScroll
-            ? "خاموش کردن اسکرول تایپ‌رایتر"
-            : "روشن کردن اسکرول تایپ‌رایتر"
+            ? "خاموش کردن حالت ماشین‌تحریر"
+            : "روشن کردن حالت ماشین‌تحریر"
           : typewriterScroll
           ? "Disable Typewriter Scroll"
           : "Enable Typewriter Scroll",
@@ -744,7 +744,7 @@ export function App() {
         group: "command",
         label: t.exportImport,
         shortcut: "Ctrl+Shift+E",
-        keywords: "export import pdf docx fountain json خروجی درون‌ریزی",
+        keywords: "export import pdf docx fountain json خروجی وارد کردن",
         action: () => setExportOpen(true),
       },
       {
@@ -766,8 +766,8 @@ export function App() {
         group: "command",
         label: isFa
           ? storyMapOpen
-            ? "پنهان کردن نوار نقشه داستان"
-            : "نمایش نوار نقشه داستان"
+            ? "پنهان کردن نقشه داستان"
+            : "نمایش نقشه داستان"
           : storyMapOpen
           ? "Hide Story Map Bar"
           : "Show Story Map Bar",
@@ -778,9 +778,9 @@ export function App() {
       {
         id: "cmd-split-beat",
         group: "command",
-        label: isFa ? "نمای دوپنجره‌ای: متن + تخته ضرباهنگ" : "Split View: Script + Beat Board",
+        label: isFa ? "نمای دوپنجره‌ای: متن + تخته ساختار داستان" : "Split View: Script + Beat Board",
         shortcut: kb.toggleSplitPane,
-        keywords: "split screen beat board دوپنجره تخته ضرباهنگ",
+        keywords: "split screen beat board دوپنجره تخته ساختار داستان",
         action: () => handleSetSplitPaneMode("beat_board"),
       },
       {
@@ -800,22 +800,22 @@ export function App() {
       {
         id: "cmd-dialogue-tuner",
         group: "command",
-        label: isFa ? "باز کردن تنظیم‌کننده لحن دیالوگ" : "Open Dialogue Tuner",
+        label: isFa ? "باز کردن بازبینی دیالوگ‌های شخصیت" : "Open Dialogue Tuner",
         keywords: "dialogue tuner character voice لحن دیالوگ شخصیت",
         action: () => handleOpenDialogueTuner(),
       },
       {
         id: "cmd-store-alt",
         group: "command",
-        label: isFa ? "ذخیره برداشت جایگزین (Alternate)" : "Store Alternate Take",
+        label: isFa ? "افزودن متن جایگزین" : "Store Alternate Take",
         shortcut: kb.storeAlternate,
-        keywords: "alternate take version برداشت جایگزین",
+        keywords: "alternate take version متن جایگزین",
         action: () => handleStoreAlternate(activeBlockId),
       },
       {
         id: "cmd-bookmark-toggle",
         group: "command",
-        label: isFa ? "نشانک‌گذاری / حذف نشانک بند فعال" : "Toggle Bookmark on Active Block",
+        label: isFa ? "نشانک‌گذاری / حذف نشانک پاراگراف فعال" : "Toggle Bookmark on Active Block",
         shortcut: kb.toggleBookmark,
         keywords: "bookmark pin نشانک",
         action: () => handleToggleBookmark(activeBlockId),
@@ -823,8 +823,8 @@ export function App() {
       {
         id: "cmd-insert-ghost-beat",
         group: "command",
-        label: isFa ? "درج خط ضرباهنگ غیرچاپی" : "Insert Non-Printing Beat Line",
-        keywords: "ghost beat line non-printing ضرباهنگ غیرچاپی",
+        label: isFa ? "درج یادداشت خطی (در چاپ نمی‌آید)" : "Insert Non-Printing Beat Line",
+        keywords: "ghost beat line non-printing یادداشت خطی غیرچاپی",
         action: () => editorRef.current?.insertBlockAfter("ghost_beat"),
       },
       {
@@ -846,14 +846,14 @@ export function App() {
       {
         id: "cmd-breakdown-report",
         group: "command",
-        label: isFa ? "گزارش تفکیک تولید (Breakdown)" : "Production Breakdown Report",
+        label: isFa ? "فهرست عوامل و لوازم صحنه" : "Production Breakdown Report",
         keywords: "breakdown report csv department تفکیک تولید گزارش",
         action: () => setBreakdownOpen(true),
       },
       {
         id: "cmd-format-assistant",
         group: "command",
-        label: isFa ? "دستیار قالب‌بندی خودکار" : "Format Assistant Linter",
+        label: isFa ? "بازبینی خودکار ساختار" : "Format Assistant Linter",
         shortcut: kb.openFormatAssistant,
         keywords: "format assistant lint fix دستیار قالب خطایاب",
         action: () => setFormatAssistantOpen(true),

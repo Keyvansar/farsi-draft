@@ -57,7 +57,7 @@ export function DialogueTunerDrawer({
       className="dialogue-tuner-drawer"
       dir={dir}
       lang={locale}
-      aria-label={isFa ? "تنظیم‌کننده لحن دیالوگ" : "Dialogue Tuner"}
+      aria-label={isFa ? "بازبینی دیالوگ‌های شخصیت" : "Dialogue Tuner"}
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();
       }}
@@ -66,13 +66,13 @@ export function DialogueTunerDrawer({
         <div className="dialogue-tuner-title-row">
           <Mic2 size={16} aria-hidden="true" />
           <h2 className="dialogue-tuner-title">
-            {isFa ? "تنظیم‌کننده دیالوگ" : "Dialogue Tuner"}
+            {isFa ? "بازبینی دیالوگ‌های شخصیت" : "Dialogue Tuner"}
           </h2>
         </div>
         <button
           type="button"
           className="icon-btn"
-          aria-label={isFa ? "بستن تنظیم‌کننده دیالوگ" : "Close Dialogue Tuner"}
+          aria-label={isFa ? "بستن بازبینی دیالوگ‌های شخصیت" : "Close Dialogue Tuner"}
           onClick={onClose}
         >
           <X size={16} aria-hidden="true" />

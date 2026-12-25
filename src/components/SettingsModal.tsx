@@ -95,19 +95,19 @@ const SHORTCUT_ACTION_META: readonly {
   fa: string;
   en: string;
 }[] = [
-  { id: "commandPalette", fa: "پالت دستورها", en: "Command Palette" },
-  { id: "toggleInspector", fa: "بازرس استودیو (یادداشت و بازبینی)", en: "Toggle Studio Inspector" },
-  { id: "addNote", fa: "افزودن یادداشت روی بند فعال", en: "Add Note on Active Block" },
-  { id: "toggleTypewriter", fa: "اسکرول تایپ‌رایتر", en: "Toggle Typewriter Scroll" },
+  { id: "commandPalette", fa: "جست‌وجوی سریع", en: "Command Palette" },
+  { id: "toggleInspector", fa: "پنل جزئیات (یادداشت و بازبینی)", en: "Toggle Studio Inspector" },
+  { id: "addNote", fa: "افزودن یادداشت روی پاراگراف فعال", en: "Add Note on Active Block" },
+  { id: "toggleTypewriter", fa: "حالت ماشین‌تحریر", en: "Toggle Typewriter Scroll" },
   { id: "findReplace", fa: "جستجو و جایگزینی", en: "Find & Replace" },
-  { id: "runHygiene", fa: "بهداشت متن فارسی", en: "Run Persian Hygiene" },
+  { id: "runHygiene", fa: "اصلاح نگارش فارسی", en: "Run Persian Hygiene" },
   { id: "openSettings", fa: "تنظیمات و قالب‌ها", en: "Open Preferences" },
   { id: "quickPdf", fa: "چاپ / PDF سریع", en: "Quick PDF / Print" },
-  { id: "storeAlternate", fa: "ذخیره برداشت جایگزین (Alternate)", en: "Store Alternate Take" },
-  { id: "toggleBookmark", fa: "نشانک‌گذاری / حذف نشانک بند", en: "Toggle Block Bookmark" },
+  { id: "storeAlternate", fa: "افزودن متن جایگزین", en: "Store Alternate Take" },
+  { id: "toggleBookmark", fa: "نشانک‌گذاری / حذف نشانک پاراگراف", en: "Toggle Block Bookmark" },
   { id: "toggleSplitPane", fa: "نمای دوپنجره‌ای (Split-Screen)", en: "Toggle Split-Screen View" },
-  { id: "toggleStoryMap", fa: "نوار نقشه داستان (Story Map)", en: "Toggle Story Map Bar" },
-  { id: "openFormatAssistant", fa: "دستیار قالب‌بندی خودکار", en: "Open Format Assistant" },
+  { id: "toggleStoryMap", fa: "نقشه داستان", en: "Toggle Story Map Bar" },
+  { id: "openFormatAssistant", fa: "بازبینی خودکار ساختار", en: "Open Format Assistant" },
 ];
 
 export interface SettingsModalProps {
@@ -1604,7 +1604,7 @@ export function SettingsModal({
                     />
                     <span>
                       {isFa
-                        ? "درج خودکار «(ادامه)» پس از وقفه کنش کوتاه"
+                        ? "درج خودکار «(ادامه)» پس از وقفه توضیح صحنه کوتاه"
                         : "Auto-insert (CONT'D) after interrupted dialogue"}
                     </span>
                   </label>
@@ -1840,7 +1840,7 @@ export function SettingsModal({
                 />
                 <span>
                   {isFa
-                    ? "اسکرول تایپ‌رایتر (نگه‌داشتن مکان‌نما در مرکز صفحه)"
+                    ? "حالت ماشین‌تحریر (نگه‌داشتن مکان‌نما در مرکز صفحه)"
                     : "Typewriter Scroll (keep caret vertically centered)"}
                 </span>
               </label>
@@ -2249,7 +2249,7 @@ export function SettingsModal({
                   onClick={() => importBundleRef.current?.click()}
                 >
                   <Upload size={14} aria-hidden="true" />
-                  <span>{isFa ? "درون‌ریزی بسته تنظیمات" : "Import Settings Bundle"}</span>
+                  <span>{isFa ? "وارد کردن بسته تنظیمات" : "Import Settings Bundle"}</span>
                 </button>
                 <button
                   type="button"
@@ -2277,7 +2277,7 @@ export function SettingsModal({
               </legend>
               <p className="analytics-note">
                 {isFa
-                  ? "در حالت مرورگر می‌توانید پرونده کامل پروژه (.fdrst.json) را ذخیره یا باز کنید، متن‌های Fountain و Markdown را درون‌ریزی کنید، و با صفحه‌بندی چاپی مرورگر خروجی PDF بگیرید."
+                  ? "در حالت مرورگر می‌توانید پرونده کامل پروژه (.fdrst.json) را ذخیره یا باز کنید، متن‌های Fountain و Markdown را وارد کنید، و با صفحه‌بندی چاپی مرورگر خروجی PDF بگیرید."
                   : "In browser mode, save/open complete .fdrst.json project bundles, import Fountain or Markdown scripts, and print directly with manuscript print CSS."}
               </p>
               <div className="settings-inline-actions">
@@ -2291,7 +2291,7 @@ export function SettingsModal({
                     }}
                   >
                     <FileJson size={14} aria-hidden="true" />
-                    <span>{isFa ? "باز کردن پنجره خروجی / درون‌ریزی" : "Open Export / Import"}</span>
+                    <span>{isFa ? "باز کردن پنجره خروجی / وارد کردن" : "Open Export / Import"}</span>
                   </button>
                 )}
                 <button

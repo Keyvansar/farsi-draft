@@ -143,8 +143,8 @@ test("Index Cards editing, color tags, reorder & jump to script", async ({ page 
 test("Beat Board add, WCAG 2.5.7 move, pointer drag & convert to scene", async ({ page }) => {
   const initialNavText = await page.locator(".navigator-count").textContent();
 
-  await page.getByRole("tab", { name: "تخته ضرباهنگ" }).click();
-  await expect(page.getByRole("heading", { name: "تخته ضرباهنگ" })).toBeVisible();
+  await page.getByRole("tab", { name: "تخته ساختار داستان" }).click();
+  await expect(page.getByRole("heading", { name: "تخته ساختار داستان" })).toBeVisible();
 
   // Add new beat in Act 1
   await page.getByRole("button", { name: "افزودن ضرباهنگ", exact: true }).click();
@@ -219,7 +219,7 @@ test("Analytics drawer, Title Page, Export & Snapshots modals", async ({ page })
   await tpDialog.getByRole("button", { name: "انصراف" }).click();
 
   // 3. Export Modal (PDF + watermark + format switching)
-  await page.getByRole("button", { name: "خروجی / درون‌ریزی" }).click();
+  await page.getByRole("button", { name: "خروجی / وارد کردن" }).click();
   const exportDialog = page.locator("dialog", { hasText: "قالب خروجی" });
   await expect(exportDialog).toBeVisible();
   await exportDialog.locator("#export-watermark").fill("نسخه بررسی");
@@ -229,7 +229,7 @@ test("Analytics drawer, Title Page, Export & Snapshots modals", async ({ page })
   await exportDialog.getByRole("button", { name: "بستن" }).first().click();
 
   // 4. Snapshots Modal (create, blank doc, inline confirm restore)
-  await page.getByRole("button", { name: "نسخه‌های پشتیبان" }).click();
+  await page.getByRole("button", { name: "تاریخچه نسخه‌ها" }).click();
   const snapDialog = page.locator("dialog", { hasText: "ایجاد نسخه پشتیبان" });
   await expect(snapDialog).toBeVisible();
   await snapDialog.locator("#snapshot-label-input").fill("نسخه تست");
@@ -240,7 +240,7 @@ test("Analytics drawer, Title Page, Export & Snapshots modals", async ({ page })
   await page.getByRole("button", { name: "جدید" }).click();
   await page.getByRole("menuitem", { name: "سند خالی" }).click();
 
-  await page.getByRole("button", { name: "نسخه‌های پشتیبان" }).click();
+  await page.getByRole("button", { name: "تاریخچه نسخه‌ها" }).click();
   const row = snapDialog.locator(".snapshot-row", { hasText: "نسخه تست" });
   await row.getByRole("button", { name: "بازیابی" }).click();
   await expect(row.locator(".snapshot-confirm")).toBeVisible();
@@ -295,9 +295,9 @@ test("Focus mode, Ctrl+1..7 element switching & Ctrl+D Dual Dialogue", async ({ 
 
   // Switch active block via Ctrl+6 (transition) then Ctrl+2 (action)
   await page.keyboard.press("Control+6");
-  await expect(page.locator(".status-accent")).toHaveText("گذار");
+  await expect(page.locator(".status-accent")).toHaveText("انتقال صحنه");
   await page.keyboard.press("Control+2");
-  await expect(page.locator(".status-accent")).toHaveText("کنش / توضیح");
+  await expect(page.locator(".status-accent")).toHaveText("توضیح صحنه");
 });
 
 test("Space-boundary Auto-ZWNJ with single-Backspace revert", async ({ page }) => {
@@ -344,7 +344,7 @@ test("SmartType popover selection & Hygiene toast feedback", async ({ page }) =>
   expect(actionText).toContain("کافه یار");
   expect(actionText).not.toContain("\u0643");
   expect(actionText).not.toContain("\u064A");
-  await page.getByRole("button", { name: "بهداشت متن" }).click();
+  await page.getByRole("button", { name: "اصلاح نگارش فارسی" }).click();
   await expect(page.locator('.status-bar [role="status"]')).toContainText("متن پاکیزه است");
 });
 
@@ -362,8 +362,8 @@ test("Global Ctrl+S / Ctrl+\\ shortcuts & Beat Board inline edit/delete + axe", 
   await expect(page.locator(".status-bar")).toContainText("ذخیره شد");
 
   // Beat Board edit & delete + axe scan
-  await page.getByRole("tab", { name: "تخته ضرباهنگ" }).click();
-  await expect(page.getByRole("heading", { name: "تخته ضرباهنگ" })).toBeVisible();
+  await page.getByRole("tab", { name: "تخته ساختار داستان" }).click();
+  await expect(page.getByRole("heading", { name: "تخته ساختار داستان" })).toBeVisible();
 
   const boardAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
   expect(boardAxe.violations, JSON.stringify(boardAxe.violations, null, 2)).toEqual([]);
@@ -573,14 +573,14 @@ test("Studio Rewrite Craft: Story Map, Split-Screen, Inline Alternates, Bookmark
 
   // 5. Open Dialogue Tuner via Inspector Cast tab and verify character cues load
   await page.keyboard.press("Control+Shift+I");
-  const inspector = page.locator('aside[aria-label="بازرس استودیو"]');
+  const inspector = page.locator('aside[aria-label="پنل جزئیات"]');
   await expect(inspector).toBeVisible();
   await inspector.getByRole("tab", { name: "شخصیت" }).click();
-  await inspector.getByRole("button", { name: /تنظیم لحن دیالوگ‌های/ }).first().click();
-  const tuner = page.locator('aside[aria-label="تنظیم‌کننده لحن دیالوگ"]');
+  await inspector.getByRole("button", { name: /بازبینی دیالوگ‌های/ }).first().click();
+  const tuner = page.locator('aside[aria-label="بازبینی دیالوگ‌های شخصیت"]');
   await expect(tuner).toBeVisible();
   expect(await tuner.locator(".dialogue-tuner-cue").count()).toBeGreaterThan(0);
-  await tuner.getByRole("button", { name: "بستن تنظیم‌کننده دیالوگ" }).click();
+  await tuner.getByRole("button", { name: "بستن بازبینی دیالوگ‌های شخصیت" }).click();
   await expect(tuner).toHaveCount(0);
 });
 
@@ -589,13 +589,13 @@ test("Production Suite: Mode-Aware Tags, Breakdown Report, Format Assistant, Con
 }) => {
   // 1. Open Studio Inspector -> Tags tab -> verify mode-aware presets & open Breakdown Report modal
   await page.keyboard.press("Control+Shift+I");
-  const inspector = page.locator('aside[aria-label="بازرس استودیو"]');
+  const inspector = page.locator('aside[aria-label="پنل جزئیات"]');
   await expect(inspector).toBeVisible();
   await inspector.getByRole("tab", { name: "تفکیک" }).click();
   await expect(inspector).toContainText("برچسب‌گذاری تولید");
-  await inspector.getByRole("button", { name: "گزارش تفکیک تولید" }).click();
+  await inspector.getByRole("button", { name: "فهرست عوامل و لوازم صحنه" }).click();
 
-  const breakdownDialog = page.locator("dialog", { hasText: "گزارش تفکیک تولید (Breakdown)" });
+  const breakdownDialog = page.locator("dialog", { hasText: "فهرست عوامل و لوازم صحنه" });
   await expect(breakdownDialog).toBeVisible();
   const breakdownAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
   expect(breakdownAxe.violations, JSON.stringify(breakdownAxe.violations, null, 2)).toEqual([]);
@@ -604,7 +604,7 @@ test("Production Suite: Mode-Aware Tags, Breakdown Report, Format Assistant, Con
 
   // 2. Open Format Assistant (Ctrl+Alt+F) + axe WCAG 2.2 AA check
   await page.keyboard.press("Control+Alt+F");
-  const formatDialog = page.locator("dialog", { hasText: "دستیار قالب‌بندی و بازبینی خودکار" });
+  const formatDialog = page.locator("dialog", { hasText: "بازبینی خودکار ساختار" });
   await expect(formatDialog).toBeVisible();
   const formatAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
   expect(formatAxe.violations, JSON.stringify(formatAxe.violations, null, 2)).toEqual([]);
@@ -622,11 +622,11 @@ test("Production Suite: Mode-Aware Tags, Breakdown Report, Format Assistant, Con
   await settingsDialog.getByRole("button", { name: "بستن" }).first().click();
 
   // 4. Export Modal -> verify Ghost Beat checkbox & Batch Recipient Watermarks mode
-  await page.getByRole("button", { name: "خروجی / درون‌ریزی" }).click();
+  await page.getByRole("button", { name: "خروجی / وارد کردن" }).click();
   const exportDialog = page.locator("dialog", { hasText: "قالب خروجی" });
   await expect(exportDialog).toBeVisible();
   await expect(
-    exportDialog.getByRole("checkbox", { name: /شامل خطوط ضرب‌آهنگ/ })
+    exportDialog.getByRole("checkbox", { name: /شامل یادداشت‌های خطی/ })
   ).toBeVisible();
   await exportDialog.getByRole("radio", { name: "گروهی (چند گیرنده)" }).click();
   await exportDialog.locator("#export-batch-recipients").fill("نسخه کارگردان\nنسخه تهیه‌کننده");

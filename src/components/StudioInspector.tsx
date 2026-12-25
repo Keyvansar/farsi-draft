@@ -177,7 +177,7 @@ export function StudioInspector({
   const activeBlockPreview =
     (activeBlockId ? blockPreviewMap.get(activeBlockId) : null) ||
     blocks[0]?.text.trim().slice(0, 52) ||
-    (isFa ? "بند فعال" : "Active block");
+    (isFa ? "پاراگراف فعال" : "Active block");
 
   const handleAddNote = () => {
     const text = noteDraft.trim();
@@ -238,7 +238,7 @@ export function StudioInspector({
       className="studio-inspector"
       data-tour="studio-inspector"
       dir={dir}
-      aria-label={isFa ? "بازرس استودیو" : "Studio Inspector"}
+      aria-label={isFa ? "پنل جزئیات" : "Studio Inspector"}
     >
       <div className="studio-inspector-header">
         <div className="studio-inspector-tabs" role="tablist">
@@ -271,7 +271,7 @@ export function StudioInspector({
         <button
           type="button"
           className="icon-btn"
-          aria-label={isFa ? "بستن بازرس" : "Close Inspector"}
+          aria-label={isFa ? "بستن پنل جزئیات" : "Close Inspector"}
           onClick={onClose}
         >
           <X size={15} aria-hidden="true" />
@@ -365,7 +365,7 @@ export function StudioInspector({
                       onClick={() => onJumpToBlock(note.block_id)}
                     >
                       {blockPreviewMap.get(note.block_id) ||
-                        (isFa ? "پرش به بند" : "Jump to block")}
+                        (isFa ? "پرش به پاراگراف" : "Jump to block")}
                     </button>
                     <p className="inspector-note-text">{note.body}</p>
                     <div className="inspector-note-actions">
@@ -458,7 +458,7 @@ export function StudioInspector({
                           className="btn btn--ghost btn--xs"
                           aria-label={
                             isFa
-                              ? `تنظیم لحن دیالوگ‌های ${ch.name}`
+                              ? `بازبینی دیالوگ‌های ${ch.name}`
                               : `Tune dialogue for ${ch.name}`
                           }
                           onClick={() => onOpenDialogueTuner(ch.name)}
@@ -516,7 +516,7 @@ export function StudioInspector({
                   onClick={onOpenBreakdownReport}
                 >
                   <FileSpreadsheet size={14} aria-hidden="true" />
-                  <span>{isFa ? "گزارش تفکیک تولید" : "Open Breakdown Report"}</span>
+                  <span>{isFa ? "فهرست عوامل و لوازم صحنه" : "Open Breakdown Report"}</span>
                 </button>
               </div>
             </div>
@@ -612,7 +612,7 @@ export function StudioInspector({
               </div>
               <p className="inspector-hint">
                 {isFa
-                  ? "با فعال کردن یک مجموعه بازبینی، هر بندی که ویرایش کنید در حاشیه خط رنگی و ستاره می‌گیرد."
+                  ? "با فعال کردن یک مجموعه بازبینی، هر پاراگرافی که ویرایش کنید در حاشیه خط رنگی و ستاره می‌گیرد."
                   : "When a revision set is active, edited blocks automatically display a colored change bar and asterisk."}
               </p>
 

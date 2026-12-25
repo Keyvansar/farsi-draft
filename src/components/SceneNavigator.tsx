@@ -164,7 +164,7 @@ export function SceneNavigator({
           </div>
         </div>
 
-        <div className="navigator-tabs" role="tablist" aria-label={isFa ? "بخش‌های راهبر" : "Navigator sections"}>
+        <div className="navigator-tabs" role="tablist" aria-label={isFa ? "بخش‌های فهرست صحنه‌ها" : "Navigator sections"}>
           <button
             type="button"
             role="tab"
@@ -288,7 +288,7 @@ export function SceneNavigator({
           <div className="navigator-empty">
             <span>
               {isFa
-                ? "هنوز نشانکی ثبت نشده است. با راست‌کلیک روی هر بند یا Ctrl+Alt+B نشانک بسازید."
+                ? "هنوز نشانکی ثبت نشده است. با راست‌کلیک روی هر پاراگراف یا Ctrl+Alt+B نشانک بسازید."
                 : "No bookmarks yet. Right-click any block or press Ctrl+Alt+B to bookmark it."}
             </span>
           </div>

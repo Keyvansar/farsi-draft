@@ -92,7 +92,7 @@ export function BreakdownReportModal({
   const handleExportCsv = () => {
     const csv = exportBreakdownCsv(report, locale);
     downloadBlob(csv, `${baseName}-breakdown.csv`, "text/csv;charset=utf-8");
-    onNotify(isFa ? "فایل CSV تفکیک تولید ذخیره شد." : "Breakdown CSV downloaded.");
+    onNotify(isFa ? "فایل CSV فهرست عوامل و لوازم صحنه ذخیره شد." : "Breakdown CSV downloaded.");
   };
 
   const handleExportMd = () => {
@@ -102,7 +102,7 @@ export function BreakdownReportModal({
       locale
     );
     downloadBlob(md, `${baseName}-breakdown.md`, "text/markdown;charset=utf-8");
-    onNotify(isFa ? "گزارش Markdown تفکیک تولید ذخیره شد." : "Breakdown Markdown downloaded.");
+    onNotify(isFa ? "گزارش Markdown فهرست عوامل و لوازم صحنه ذخیره شد." : "Breakdown Markdown downloaded.");
   };
 
   const handlePrintSheet = () => {
@@ -129,7 +129,7 @@ export function BreakdownReportModal({
     >
       <div className="dialog-header">
         <h2 id="breakdown-modal-heading" className="dialog-title">
-          {isFa ? "گزارش تفکیک تولید (Breakdown)" : "Production Breakdown Report"}
+          {isFa ? "فهرست عوامل و لوازم صحنه" : "Production Breakdown Report"}
         </h2>
         <button
           type="button"

@@ -117,7 +117,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title_fa: "نوار منو، زبان و تنظیمات",
     title_en: "Menu Bar, Language & Preferences",
     body_fa:
-      "از این نوار به تمام دستورهای فایل، ویرایش، درج عنصر، قالب‌بندی، ابزارهای تولید و مرکز تنظیمات دسترسی دارید. در انتهای نوار می‌توانید میان پوسته روشن و تاریک و رابط فارسی یا انگلیسی جابه‌جا شوید.",
+      "از این نوار به تمام دستورهای فایل، ویرایش، درج عنصر، قالب‌بندی، ابزارهای تولید و مرکز تنظیمات دسترسی دارید. در انتهای نوار می‌توانید میان ظاهر روشن و تاریک و رابط فارسی یا انگلیسی جابه‌جا شوید.",
     body_en:
       "Access File, Edit, View, Insert, Format, Document, Tools, and Help menus from the top bar. On the end edge, switch between Light/Dark themes, toggle Persian or English UI, or open Preferences.",
     tip_fa: "مرکز تنظیمات شامل واژه‌نامه اختصاصی نیم‌فاصله، سفارشی‌سازی میان‌برها و سیاست ذخیره خودکار است.",
@@ -134,7 +134,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       audio_key: "tour_02_menu_bar",
       estimated_seconds: 15,
       script_fa:
-        "در نوار منوی بالا تمام ابزارهای پروژه منظم دسته‌بندی شده‌اند. هر زمان نیاز به تغییر پوسته، زبان رابط کاربری یا تنظیمات پیشرفته نگارش داشتید، دکمه‌های انتهای همین نوار در دسترس شما هستند.",
+        "در نوار منوی بالا تمام ابزارهای پروژه منظم دسته‌بندی شده‌اند. هر زمان نیاز به تغییر ظاهر برنامه، زبان رابط کاربری یا تنظیمات پیشرفته نگارش داشتید، دکمه‌های انتهای همین نوار در دسترس شما هستند.",
       script_en:
         "Across the top menu bar, every project, formatting, and production command is organized cleanly. Use the controls at the far edge to switch theme, change interface language, or open Preferences.",
       audio_src_fa: null,
@@ -149,10 +149,10 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title_fa: "نوار قالب‌بندی، حالت نگارش و الگوها",
     title_en: "Formatting Bar, Script Mode & Templates",
     body_fa:
-      "در این بخش نوع بند فعال را تغییر دهید، میان حالت «فیلمنامه» و «نمایشنامه» جابه‌جا شوید و الگوی صفحه‌آرایی دلخواه خود (مدرن فارسی، کلاسیک ایرانی، هالیوود چپ‌به‌راست یا مستند) و اندازه کاغذ A4 یا Letter را انتخاب کنید.",
+      "در این بخش نوع پاراگراف فعال را تغییر دهید، میان حالت «فیلمنامه» و «نمایشنامه» جابه‌جا شوید و الگوی صفحه‌آرایی دلخواه خود (مدرن فارسی، کلاسیک ایرانی، هالیوود چپ‌به‌راست یا مستند) و اندازه کاغذ A4 یا Letter را انتخاب کنید.",
     body_en:
       "Switch the active script element, toggle between Screenplay and Stage Play modes, pick a layout template (Modern Persian RTL, Iranian Classic Inline, Hollywood LTR, or Documentary), and apply inline emphasis marks.",
-    tip_fa: "تغییر حالت بین فیلمنامه و نمایشنامه، پیش‌فرض‌های تفکیک تولید و عنصر میزانسن/نما را نیز هماهنگ می‌کند.",
+    tip_fa: "تغییر حالت بین فیلمنامه و نمایشنامه، پیش‌فرض‌های فهرست عوامل و لوازم صحنه و عنصر توضیح اجرایی/نما را نیز هماهنگ می‌کند.",
     tip_en: "Switching between Screenplay and Stage Play automatically adapts production tag presets and Shot vs. Stage Direction.",
     shortcuts: ["Ctrl+B", "Ctrl+I", "Ctrl+U"],
     workspaceSetup: {
@@ -181,10 +181,10 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title_fa: "صفحه نگارش هوشمند فارسی و برداشت‌های جایگزین",
     title_en: "Smart Persian Canvas & Inline Alternates",
     body_fa:
-      "قلب فارسی‌درفت همین صفحه زنده است: با Enter و Tab خودکار بین صحنه، کنش، شخصیت و دیالوگ جابه‌جا شوید. نیم‌فاصله خودکار روی مرز فاصله اعمال می‌شود و با یک Backspace برمی‌گردد. برای هر خط می‌توانید برداشت‌های جایگزین ذخیره کنید و با خط ضرباهنگ غیرچاپی ساختار را یادداشت کنید.",
+      "قلب فارسی‌درفت همین صفحه زنده است: با Enter و Tab خودکار بین صحنه، توضیح صحنه، شخصیت و دیالوگ جابه‌جا شوید. نیم‌فاصله خودکار روی مرز فاصله اعمال می‌شود و با یک Backspace برمی‌گردد. برای هر خط می‌توانید متن‌های جایگزین ذخیره کنید و با یادداشت خطی (در چاپ نمی‌آید) ساختار را یادداشت کنید.",
     body_en:
       "The live WYSIWYG canvas runs a screenplay Enter/Tab state machine with space-boundary Auto-ZWNJ (revertible with one Backspace), SmartType autocomplete, non-printing Beat Lines (Ctrl+8), and inline Alternate Takes (Ctrl+Alt+A) for any block.",
-    tip_fa: "کلیدهای Ctrl+1 تا Ctrl+8 نوع بند را تغییر می‌دهند؛ Ctrl+D دیالوگ همزمان دو ستونه می‌سازد.",
+    tip_fa: "کلیدهای Ctrl+1 تا Ctrl+8 نوع پاراگراف را تغییر می‌دهند؛ Ctrl+D دیالوگ همزمان دو ستونه می‌سازد.",
     tip_en: "Press Ctrl+1 through Ctrl+8 to switch block elements, or Ctrl+D to create two-column Dual Dialogue.",
     shortcuts: ["Enter", "Tab", "Ctrl+1..8", "Ctrl+Alt+A", "Ctrl+D"],
     tryAction: {
@@ -203,7 +203,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       audio_key: "tour_04_script_canvas",
       estimated_seconds: 22,
       script_fa:
-        "در صفحه اصلی، نگارش بدون وقفه اتفاق می‌افتد. کلیدهای اینتر و تب شما را میان سکانس، کنش، شخصیت و دیالوگ هدایت می‌کنند. نیم‌فاصله خودکار، تکمیل هوشمند نام شخصیت‌ها و ذخیره برداشت‌های جایگزین روی هر بند، سرعت بازنویسی را چند برابر می‌کند.",
+        "در صفحه اصلی، نگارش بدون وقفه اتفاق می‌افتد. کلیدهای اینتر و تب شما را میان سکانس، توضیح صحنه، شخصیت و دیالوگ هدایت می‌کنند. نیم‌فاصله خودکار، تکمیل هوشمند نام شخصیت‌ها و افزودن متن جایگزین روی هر پاراگراف، سرعت بازنویسی را چند برابر می‌کند.",
       script_en:
         "The script sheet is built for uninterrupted writing. Enter and Tab flow naturally from scene headings to action, characters, and dialogue, while Auto-ZWNJ, SmartType, and inline Alternate Takes accelerate rewrites.",
       audio_src_fa: null,
@@ -215,13 +215,13 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     chapter: "craft",
     targetSelector: '[data-tour="scene-navigator"]',
     preferredPlacement: "inline-end",
-    title_fa: "راهبر صحنه‌ها و نشانک‌ها",
+    title_fa: "فهرست صحنه‌ها و نشانک‌ها",
     title_en: "Scene Navigator & Bookmarks",
     body_fa:
       "ساختار کامل فیلمنامه یا نمایشنامه در این پنل نمایش داده می‌شود. می‌توانید میان صحنه‌ها جست‌وجو کنید، ترتیب صحنه‌ها را با دکمه‌های بالا و پایین جابه‌جا کنید و از تب «نشانک‌ها» سریع به لحظه‌های کلیدی متن برگردید.",
     body_en:
       "Browse your entire outline in one place. Filter scenes by heading or location, reorder scenes with one click, spot omitted scenes at a glance, and jump to pinned lines in the Bookmarks tab.",
-    tip_fa: "برای باز یا بسته کردن سریع راهبر از میان‌بر Ctrl+\\ استفاده کنید.",
+    tip_fa: "برای باز یا بسته کردن سریع فهرست صحنه‌ها از میان‌بر Ctrl+\\ استفاده کنید.",
     tip_en: "Toggle the Scene Navigator anytime with Ctrl+\\.",
     shortcuts: ["Ctrl+\\"],
     workspaceSetup: {
@@ -235,7 +235,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       audio_key: "tour_05_scene_navigator",
       estimated_seconds: 16,
       script_fa:
-        "راهبر صحنه‌ها نقشه سریع پروژه شماست. با کلیک روی هر صحنه مستقیماً به همان صفحه می‌روید، ترتیب صحنه‌ها را جابه‌جا می‌کنید و در تب نشانک‌ها بخش‌هایی را که باید دوباره بررسی شوند نگه می‌دارید.",
+        "فهرست صحنه‌ها نقشه سریع پروژه شماست. با کلیک روی هر صحنه مستقیماً به همان صفحه می‌روید، ترتیب صحنه‌ها را جابه‌جا می‌کنید و در تب نشانک‌ها بخش‌هایی را که باید دوباره بررسی شوند نگه می‌دارید.",
       script_en:
         "The Scene Navigator keeps your script structure within reach. Click any heading to jump straight to its page, reorder scenes cleanly, and use the Bookmarks tab to revisit key moments.",
       audio_src_fa: null,
@@ -250,7 +250,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title_fa: "چهار نمای کاری برای هر مرحله از نگارش",
     title_en: "Four Views for Every Stage of Writing",
     body_fa:
-      "بسته به مرحله کار، میان «صفحه‌بندی» استاندارد، حالت «تمرکز» بدون حاشیه، «کارت‌های صحنه» برای مرور خلاصه صحنه‌ها و «تخته ضرباهنگ» برای چیدمان پرده‌ها و ارسال مستقیم کارت به متن جابه‌جا شوید.",
+      "بسته به مرحله کار، میان «صفحه‌بندی» استاندارد، حالت «تمرکز» بدون حاشیه، «کارت‌های صحنه» برای مرور خلاصه صحنه‌ها و «تخته ساختار داستان» برای چیدمان پرده‌ها و ارسال مستقیم کارت به متن جابه‌جا شوید.",
     body_en:
       "Switch smoothly between Paginated print layout, distraction-free Focus mode, Index Cards for scene synopses and color tags, and the Beat Board with act lanes that can send beats straight into your script.",
     tip_fa: "کلیدهای Alt+1 تا Alt+4 سریع میان چهار نمای کاری جابه‌جا می‌شوند.",
@@ -258,7 +258,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     shortcuts: ["Alt+1", "Alt+2", "Alt+3", "Alt+4"],
     tryAction: {
       id: "open-beat-board",
-      label_fa: "نمایش تخته ضرباهنگ",
+      label_fa: "نمایش تخته ساختار داستان",
       label_en: "Preview Beat Board",
     },
     workspaceSetup: {
@@ -272,7 +272,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       audio_key: "tour_06_view_switcher",
       estimated_seconds: 17,
       script_fa:
-        "چهار نمای کاری به شما اجازه می‌دهد در هر مرحله دید مناسبی داشته باشید: صفحه‌بندی برای چاپ، تمرکز برای نوشتن آرام، کارت‌های صحنه برای خلاصه‌نویسی و تخته ضرباهنگ برای معماری پرده‌ها.",
+        "چهار نمای کاری به شما اجازه می‌دهد در هر مرحله دید مناسبی داشته باشید: صفحه‌بندی برای چاپ، تمرکز برای نوشتن آرام، کارت‌های صحنه برای خلاصه‌نویسی و تخته ساختار داستان برای معماری پرده‌ها.",
       script_en:
         "Four workspace views adapt to each stage of your draft: Paginated for exact page breaks, Focus for quiet drafting, Index Cards for scene synopses, and the Beat Board for act-level plotting.",
       audio_src_fa: null,
@@ -284,13 +284,13 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     chapter: "structure",
     targetSelector: '[data-tour="story-map"]',
     preferredPlacement: "bottom",
-    title_fa: "نوار نقشه داستان و ریتم صحنه‌ها",
+    title_fa: "نقشه داستان و ریتم صحنه‌ها",
     title_en: "Story Map Pacing Strip",
     body_fa:
       "این نوار افقی طول نسبی هر صحنه، رنگ صحنه‌ها و مرز پرده‌ها را یکجا نشان می‌دهد. اگر صحنه‌ای بیش از حد طولانی یا کوتاه باشد بلافاصله دیده می‌شود و با یک کلیک روی هر قطعه به همان صحنه می‌روید.",
     body_en:
       "This proportional ribbon visualizes every scene's relative length, color tag, omitted state, and act boundaries. Spot pacing imbalances at a glance and click any segment to jump directly to that scene.",
-    tip_fa: "نوار نقشه داستان را هر زمان با Ctrl+Shift+Y باز یا پنهان کنید.",
+    tip_fa: "نقشه داستان را هر زمان با Ctrl+Shift+Y باز یا پنهان کنید.",
     tip_en: "Toggle the Story Map anytime with Ctrl+Shift+Y.",
     shortcuts: ["Ctrl+Shift+Y"],
     workspaceSetup: {
@@ -304,7 +304,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       audio_key: "tour_07_story_map",
       estimated_seconds: 16,
       script_fa:
-        "نوار نقشه داستان در بالای صفحه، ریتم کل اثر را در یک نگاه نمایش می‌دهد. عرض هر قطعه متناسب با طول صحنه است تا تعادل پرده‌ها و گره‌های دراماتیک را دقیق بسنجید.",
+        "نقشه داستان در بالای صفحه، ریتم کل اثر را در یک نگاه نمایش می‌دهد. عرض هر قطعه متناسب با طول صحنه است تا تعادل پرده‌ها و گره‌های دراماتیک را دقیق بسنجید.",
       script_en:
         "The Story Map sits above the canvas to show your script's rhythm at a glance. Each segment scales to scene length so you can inspect act balance and click straight to any beat.",
       audio_src_fa: null,
@@ -319,7 +319,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title_fa: "نمای دوپنجره‌ای برای بازنویسی هم‌زمان",
     title_en: "Side-by-Side Split-Screen Workspace",
     body_fa:
-      "هنگام بازنویسی، پنجره دوم را کنار متن اصلی باز کنید تا «تخته ضرباهنگ»، «کارت‌های صحنه» یا نسخه مرجع فیلمنامه را هم‌زمان ببینید. جداکننده میانی با ماوس یا کیبورد قابل تغییر عرض است.",
+      "هنگام بازنویسی، پنجره دوم را کنار متن اصلی باز کنید تا «تخته ساختار داستان»، «کارت‌های صحنه» یا نسخه مرجع فیلمنامه را هم‌زمان ببینید. جداکننده میانی با ماوس یا کیبورد قابل تغییر عرض است.",
     body_en:
       "Keep your Beat Board, Index Cards, or a read-only Reference Script open beside your active draft while rewriting. Drag the center divider or use arrow keys on it to adjust the split ratio.",
     tip_fa: "با Ctrl+Alt+S می‌توانید میان حالت‌های دوپنجره‌ای بچرخید یا آن را ببندید.",
@@ -348,10 +348,10 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     chapter: "structure",
     targetSelector: '[data-tour="studio-inspector"]',
     preferredPlacement: "inline-start",
-    title_fa: "بازرس استودیو: یادداشت‌ها، شخصیت‌ها، بازبینی و اهداف",
+    title_fa: "پنل جزئیات: یادداشت‌ها، شخصیت‌ها، بازبینی و اهداف",
     title_en: "Studio Inspector: Notes, Cast, Revisions & Goals",
     body_fa:
-      "بازرس استودیو پنج ابزار حرفه‌ای را کنار متن جمع کرده است: یادداشت‌های حاشیه‌ای، فیلتر دیالوگ شخصیت و تیونر لحن، برچسب‌های تفکیک تولید، حالت بازبینی با خط تغییر رنگی (*) و قفل شماره صحنه، و هدف واژگان روزانه همراه با تایمر اسپرینت.",
+      "پنل جزئیات پنج ابزار حرفه‌ای را کنار متن جمع کرده است: یادداشت‌های حاشیه‌ای، فیلتر دیالوگ شخصیت و بازبینی دیالوگ‌های شخصیت، برچسب‌های تفکیک تولید، حالت بازبینی با خط تغییر رنگی (*) و قفل شماره صحنه، و هدف واژگان روزانه همراه با تایمر اسپرینت.",
     body_en:
       "The Studio Inspector unifies five craft panels beside your script: inline margin Notes, Cast dialogue filter & Dialogue Tuner, Production Tags, colored Revision change bars (*) with scene locking/omissions, and your Daily Word Goal with a Sprint Timer.",
     tip_fa: "در تب شخصیت‌ها، دکمه «تیونر دیالوگ» تمام گفتارهای یک شخصیت را پشت سر هم برای ویرایش لحن باز می‌کند.",
@@ -374,7 +374,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       audio_key: "tour_09_studio_inspector",
       estimated_seconds: 21,
       script_fa:
-        "بازرس استودیو دستیار بازنویسی شماست. اینجا یادداشت‌های هر بند را ثبت می‌کنید، دیالوگ‌های یک شخصیت را جداگانه می‌سنجید، خطوط تغییر بازبینی را با رنگ‌های استاندارد فعال می‌کنید و با تایمر اسپرینت به هدف روزانه می‌رسید.",
+        "پنل جزئیات دستیار بازنویسی شماست. اینجا یادداشت‌های هر پاراگراف را ثبت می‌کنید، دیالوگ‌های یک شخصیت را جداگانه می‌سنجید، خطوط تغییر بازبینی را با رنگ‌های استاندارد فعال می‌کنید و با تایمر اسپرینت به هدف روزانه می‌رسید.",
       script_en:
         "The Studio Inspector is your rewrite companion. Attach block notes, isolate a character's voice with the Dialogue Tuner, track colored revision drafts, lock scene numbers, and pace your sessions with a daily sprint timer.",
       audio_src_fa: null,
@@ -386,18 +386,18 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     chapter: "production",
     targetSelector: '[data-tour="production-tools"]',
     preferredPlacement: "bottom",
-    title_fa: "بهداشت متن فارسی، آمار، تفکیک تولید و دستیار قالب",
+    title_fa: "اصلاح نگارش فارسی، آمار، تفکیک تولید و بازبینی خودکار ساختار",
     title_en: "Persian Hygiene, Analytics, Tagging & Format Assistant",
     body_fa:
-      "ابزارهای پایانی نوار ابزار کار شما را آماده تولید می‌کنند: نمایش نقاط نیم‌فاصله، بهداشت خودکار متن فارسی، آمار دوگانه زمان اجرا (بر پایه سرعت گفتار و کنش فارسی)، حالت برچسب‌گذاری تولید (نور، صدا، آکسسوار) و دستیار خطایاب قالب‌بندی.",
+      "ابزارهای پایانی نوار ابزار کار شما را آماده تولید می‌کنند: نمایش نقاط نیم‌فاصله، اصلاح نگارش فارسی، آمار دوگانه زمان اجرا (بر پایه سرعت گفتار و توضیح صحنه فارسی)، حالت برچسب‌گذاری تولید (نور، صدا، آکسسوار) و بازبینی خودکار ساختار.",
     body_en:
       "Prepare scripts for production with ZWNJ dot visualization, one-click Persian Typography Hygiene, dual-metric Persian runtime Analytics, Production Tagging (Props, Lighting, Sound, Wardrobe -> CSV/Markdown breakdown), and the Format Assistant linter.",
-    tip_fa: "دستیار قالب‌بندی (Ctrl+Alt+F) خطاهایی مانند نام شخصیت بدون دیالوگ یا پرانتز باز را خودکار اصلاح می‌کند.",
+    tip_fa: "بازبینی خودکار ساختار (Ctrl+Alt+F) خطاهایی مانند نام شخصیت بدون دیالوگ یا پرانتز باز را خودکار اصلاح می‌کند.",
     tip_en: "Format Assistant (Ctrl+Alt+F) catches orphan character cues, unclosed parentheticals, and typography drift with one-click fixes.",
     shortcuts: ["Ctrl+Shift+K", "Ctrl+Alt+F"],
     tryAction: {
       id: "open-format-assistant",
-      label_fa: "اجرای دستیار قالب‌بندی",
+      label_fa: "اجرای بازبینی خودکار ساختار",
       label_en: "Open Format Assistant",
     },
     workspaceSetup: {
@@ -411,7 +411,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       audio_key: "tour_10_production_tools",
       estimated_seconds: 19,
       script_fa:
-        "پیش از ارسال نسخه نهایی، با بهداشت متن فارسی همه نیم‌فاصله‌ها و گیومه‌ها را یکدست کنید، زمان تقریبی اجرا را در بخش آمار بسنجید و با برچسب‌های تفکیک تولید گزارش دقیق دپارتمان‌ها را آماده کنید.",
+        "پیش از ارسال نسخه نهایی، با اصلاح نگارش فارسی همه نیم‌فاصله‌ها و گیومه‌ها را یکدست کنید، زمان تقریبی اجرا را در بخش آمار بسنجید و با برچسب‌های تفکیک تولید فهرست عوامل و لوازم صحنه را آماده کنید.",
       script_en:
         "Before sending your draft out, normalize Persian typography in one click, check dual-metric runtime analytics, tag production elements for breakdown reports, and run the Format Assistant to fix formatting slips.",
       audio_src_fa: null,
@@ -423,10 +423,10 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     chapter: "production",
     targetSelector: '[data-tour="status-bar"]',
     preferredPlacement: "top",
-    title_fa: "نوار وضعیت، پالت دستورها و خروجی حرفه‌ای",
+    title_fa: "نوار وضعیت، جست‌وجوی سریع و خروجی حرفه‌ای",
     title_en: "Status Bar, Command Palette & Pro Export",
     body_fa:
-      "در نوار پایین همیشه نوع بند فعال، هدف روزانه، تعداد صفحه‌ها (به هشتم صفحه) و زمان تخمینی اجرا را می‌بینید. با پالت دستورها (Ctrl+K) به هر ابزار، صحنه یا شخصیتی فوراً دسترسی دارید و از پنجره خروجی (Ctrl+Shift+E) فایل PDF با واترمارک گروهی، DOCX راست‌به‌چپ، FDX یا Fountain دریافت می‌کنید.",
+      "در نوار پایین همیشه نوع پاراگراف فعال، هدف روزانه، تعداد صفحه‌ها (به هشتم صفحه) و زمان تخمینی اجرا را می‌بینید. با جست‌وجوی سریع (Ctrl+K) به هر ابزار، صحنه یا شخصیتی فوراً دسترسی دارید و از پنجره خروجی (Ctrl+Shift+E) فایل PDF با واترمارک گروهی، DOCX راست‌به‌چپ، FDX یا Fountain دریافت می‌کنید.",
     body_en:
       "The bottom status bar tracks your active element, daily word goal, page eighths, and Persian runtime estimate. Press Ctrl+K for the Command Palette to jump anywhere, and Ctrl+Shift+E to export Typst PDF (with batch recipient watermarks), native RTL DOCX, FDX, or Fountain.",
     tip_fa: "این راهنما هر زمان از منوی «راهنما» یا دکمه راهنما در نوار بالا دوباره در دسترس است.",
@@ -448,7 +448,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       audio_key: "tour_11_command_export",
       estimated_seconds: 20,
       script_fa:
-        "در نوار وضعیت پایین صفحه همیشه نبض متن، زمان اجرا و وضعیت ذخیره در برابر شماست. با پالت دستورها سریع میان بخش‌ها جابه‌جا شوید و هر زمان آماده بودید، خروجی استاندارد پی‌دی‌اف یا ورد راست‌به‌چپ بگیرید. نوشتن خوبی داشته باشید.",
+        "در نوار وضعیت پایین صفحه همیشه نبض متن، زمان اجرا و وضعیت ذخیره در برابر شماست. با جست‌وجوی سریع میان بخش‌ها جابه‌جا شوید و هر زمان آماده بودید، خروجی استاندارد پی‌دی‌اف یا ورد راست‌به‌چپ بگیرید. نوشتن خوبی داشته باشید.",
       script_en:
         "The bottom status bar keeps your runtime, page eighths, and save status in view at all times. Use the Command Palette to move at keyboard speed, and export clean PDF, RTL DOCX, FDX, or Fountain whenever you are ready. Happy writing.",
       audio_src_fa: null,

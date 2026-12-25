@@ -58,7 +58,7 @@ export function StoryMapBar({
       data-tour="story-map"
       dir={dir}
       lang={locale}
-      aria-label={isFa ? "نوار نقشه داستان و ریتم صحنه‌ها" : "Story Map Pacing Strip"}
+      aria-label={isFa ? "نقشه داستان و ریتم صحنه‌ها" : "Story Map Pacing Strip"}
     >
       <div className="story-map-meta">
         <MapIcon size={14} aria-hidden="true" />

@@ -336,7 +336,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                 {
                   kind: "item" as const,
                   id: "toggle-inspector",
-                  label: locale === "fa" ? "بازرس استودیو" : "Studio Inspector",
+                  label: locale === "fa" ? "پنل جزئیات" : "Studio Inspector",
                   shortcut: "Ctrl+Shift+I",
                   checked: Boolean(props.inspectorOpen),
                   onSelect: props.onToggleInspector,
@@ -348,7 +348,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                 {
                   kind: "item" as const,
                   id: "toggle-story-map",
-                  label: locale === "fa" ? "نوار نقشه داستان" : "Story Map Bar",
+                  label: locale === "fa" ? "نقشه داستان" : "Story Map Bar",
                   shortcut: "Ctrl+Shift+Y",
                   checked: Boolean(props.storyMapOpen),
                   onSelect: props.onToggleStoryMap,
@@ -370,7 +370,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                   id: "split-beat-board",
                   label:
                     locale === "fa"
-                      ? "دوپنجره‌ای: متن + تخته ضرباهنگ"
+                      ? "دوپنجره‌ای: متن + تخته ساختار داستان"
                       : "Split View: Script + Beat Board",
                   shortcut: "Ctrl+Alt+S",
                   checked: props.splitPaneMode === "beat_board",
@@ -393,7 +393,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                 {
                   kind: "item" as const,
                   id: "toggle-typewriter",
-                  label: locale === "fa" ? "اسکرول تایپ‌رایتر" : "Typewriter Scroll",
+                  label: locale === "fa" ? "حالت ماشین‌تحریر" : "Typewriter Scroll",
                   checked: Boolean(props.typewriterScroll),
                   onSelect: props.onToggleTypewriterScroll,
                 },
@@ -404,7 +404,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                 {
                   kind: "item" as const,
                   id: "open-palette",
-                  label: locale === "fa" ? "پالت دستورها" : "Command Palette",
+                  label: locale === "fa" ? "جست‌وجوی سریع" : "Command Palette",
                   shortcut: "Ctrl+K",
                   onSelect: props.onOpenCommandPalette,
                 },
@@ -526,7 +526,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
             id: "ins-ghost-beat",
             label:
               locale === "fa"
-                ? "خط ضرباهنگ (غیرچاپی)"
+                ? "یادداشت خطی (در چاپ نمی‌آید)"
                 : "Beat Line (Non-Printing)",
             onSelect: () => props.onInsertBlock("ghost_beat"),
           },
@@ -632,7 +632,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                   id: "fmt-store-alt",
                   label:
                     locale === "fa"
-                      ? "ذخیره برداشت جایگزین (Alternate)"
+                      ? "افزودن متن جایگزین"
                       : "Store Alternate Take",
                   shortcut: "Ctrl+Alt+A",
                   onSelect: props.onStoreAlternate,
@@ -646,7 +646,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                   id: "fmt-bookmark",
                   label:
                     locale === "fa"
-                      ? "نشانک‌گذاری / حذف نشانک بند"
+                      ? "نشانک‌گذاری / حذف نشانک پاراگراف"
                       : "Toggle Block Bookmark",
                   shortcut: "Ctrl+Alt+B",
                   onSelect: props.onToggleBookmark,
@@ -660,7 +660,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                   id: "fmt-cheat-tight",
                   label:
                     locale === "fa"
-                      ? "فشرده‌سازی فاصله بند (Cheat -)"
+                      ? "فشرده‌کردن فاصله خط"
                       : "Tighten Block Spacing (-)",
                   onSelect: () => props.onSetBlockCheat?.(-1),
                 },
@@ -669,7 +669,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                   id: "fmt-cheat-loose",
                   label:
                     locale === "fa"
-                      ? "باز کردن فاصله بند (Cheat +)"
+                      ? "بازکردن فاصله خط"
                       : "Loosen Block Spacing (+)",
                   onSelect: () => props.onSetBlockCheat?.(1),
                 },
@@ -678,7 +678,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                   id: "fmt-cheat-reset",
                   label:
                     locale === "fa"
-                      ? "بازنشانی فاصله بند"
+                      ? "بازنشانی فاصله خط"
                       : "Reset Block Spacing",
                   onSelect: () => props.onSetBlockCheat?.(0),
                 },
@@ -816,7 +816,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                 {
                   kind: "item" as const,
                   id: "tools-dialogue-tuner",
-                  label: locale === "fa" ? "تنظیم‌کننده لحن دیالوگ" : "Dialogue Tuner",
+                  label: locale === "fa" ? "بازبینی دیالوگ‌های شخصیت" : "Dialogue Tuner",
                   onSelect: props.onOpenDialogueTuner,
                 },
               ]
@@ -842,7 +842,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                   id: "tools-breakdown",
                   label:
                     locale === "fa"
-                      ? "گزارش تفکیک تولید (Breakdown)"
+                      ? "فهرست عوامل و لوازم صحنه"
                       : "Production Breakdown Report",
                   onSelect: props.onOpenBreakdownReport,
                 },
@@ -855,7 +855,7 @@ export function TopMenuBar(props: TopMenuBarProps) {
                   id: "tools-format-assistant",
                   label:
                     locale === "fa"
-                      ? "دستیار قالب‌بندی خودکار"
+                      ? "بازبینی خودکار ساختار"
                       : "Format Assistant",
                   shortcut: "Ctrl+Alt+F",
                   onSelect: props.onOpenFormatAssistant,

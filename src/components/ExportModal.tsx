@@ -385,7 +385,7 @@ export function ExportModal({
                     />
                     <span>
                       {locale === "fa"
-                        ? "شامل خطوط ضرب‌آهنگ (نسخه تمرین)"
+                        ? "شامل یادداشت‌های خطی (نسخه تمرین)"
                         : "Include Non-Printing Beat Lines (Rehearsal Copy)"}
                     </span>
                   </label>

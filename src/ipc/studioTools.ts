@@ -543,7 +543,7 @@ export function exportBreakdownMarkdown(
   locale: "fa" | "en"
 ): string {
   const lines: string[] = [
-    locale === "fa" ? `# گزارش تفکیک تولید — ${title}` : `# Production Breakdown — ${title}`,
+    locale === "fa" ? `# فهرست عوامل و لوازم صحنه — ${title}` : `# Production Breakdown — ${title}`,
     "",
   ];
   for (const cat of report.categories) {
@@ -702,9 +702,9 @@ export function runFormatAssistant(doc: ScriptDocument): FormatLintReport {
         severity: "info",
         block_id: b.id,
         scene_label: currentSceneLabel,
-        title_fa: "نیاز به بهداشت متن فارسی",
+        title_fa: "نیاز به اصلاح نگارش فارسی",
         title_en: "Persian typography hygiene issue",
-        detail_fa: "وجود «ی/ک» عربی، فاصله تکراری یا نیم‌فاصله مضاعف در این بند.",
+        detail_fa: "وجود «ی/ک» عربی، فاصله تکراری یا نیم‌فاصله مضاعف در این پاراگراف.",
         detail_en: "Contains Arabic yeh/kaf, duplicate spaces, or repeated ZWNJ.",
         auto_fixable: true,
         suggested_text: cleaned,
@@ -719,9 +719,9 @@ export function runFormatAssistant(doc: ScriptDocument): FormatLintReport {
         severity: "info",
         block_id: b.id,
         scene_label: currentSceneLabel,
-        title_fa: "پاراگراف کنش طولانی",
+        title_fa: "پاراگراف توضیح صحنه طولانی",
         title_en: "Long unbroken action block",
-        detail_fa: `این بند ${toPersianDigits(String(countWords(b.text)))} واژه دارد؛ شکستن آن خوانایی صفحه را بالا می‌برد.`,
+        detail_fa: `این پاراگراف ${toPersianDigits(String(countWords(b.text)))} واژه دارد؛ شکستن آن خوانایی صفحه را بالا می‌برد.`,
         detail_en: `This action paragraph has ${countWords(b.text)} words; consider splitting for pacing.`,
         auto_fixable: false,
       });

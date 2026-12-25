@@ -437,10 +437,10 @@ export function TopToolbar(props: TopToolbarProps) {
             type="button"
             className="tool-btn tool-btn--icon"
             aria-pressed={Boolean(props.storyMapOpen)}
-            aria-label={locale === "fa" ? "نوار نقشه داستان" : "Story Map"}
+            aria-label={locale === "fa" ? "نقشه داستان" : "Story Map"}
             title={
               locale === "fa"
-                ? "نوار نقشه داستان (Ctrl+Shift+Y)"
+                ? "نقشه داستان (Ctrl+Shift+Y)"
                 : "Story Map Pacing Strip (Ctrl+Shift+Y)"
             }
             onClick={props.onToggleStoryMap}
@@ -487,8 +487,8 @@ export function TopToolbar(props: TopToolbarProps) {
           <button
             type="button"
             className="tool-btn tool-btn--icon"
-            aria-label={locale === "fa" ? "پالت دستورها" : "Command Palette"}
-            title={locale === "fa" ? "پالت دستورها (Ctrl+K)" : "Command Palette (Ctrl+K)"}
+            aria-label={locale === "fa" ? "جست‌وجوی سریع" : "Command Palette"}
+            title={locale === "fa" ? "جست‌وجوی سریع (Ctrl+K)" : "Command Palette (Ctrl+K)"}
             onClick={props.onOpenCommandPalette}
           >
             <Command size={14} aria-hidden="true" />
@@ -500,10 +500,10 @@ export function TopToolbar(props: TopToolbarProps) {
             type="button"
             className="tool-btn tool-btn--icon"
             aria-pressed={Boolean(props.inspectorOpen)}
-            aria-label={locale === "fa" ? "بازرس استودیو" : "Studio Inspector"}
+            aria-label={locale === "fa" ? "پنل جزئیات" : "Studio Inspector"}
             title={
               locale === "fa"
-                ? "بازرس یادداشت، شخصیت و بازبینی (Ctrl+Shift+I)"
+                ? "پنل جزئیات: یادداشت، شخصیت و بازبینی (Ctrl+Shift+I)"
                 : "Studio Inspector (Ctrl+Shift+I)"
             }
             onClick={props.onToggleInspector}
