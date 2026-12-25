@@ -61,6 +61,8 @@ pub fn run() {
             commands::check_recovery,
             commands::restore_recovery,
             commands::discard_recovery,
+            commands::validate_template_fonts,
+            commands::render_page_preview_svg,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Farsi Draft");

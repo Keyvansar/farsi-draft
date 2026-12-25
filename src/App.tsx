@@ -1225,6 +1225,8 @@ export function App() {
                     tagCategories={activeTagCategories}
                     tagModeActive={tagModeActive}
                     zoomPercent={zoomPercent}
+                    scriptTitle={doc.title_page.title}
+                    draftDate={doc.title_page.draft_date}
                     locale={locale}
                     dir={dir}
                     scriptDir={scriptDir}
@@ -1362,6 +1364,8 @@ export function App() {
                 tagCategories={activeTagCategories}
                 tagModeActive={tagModeActive}
                 zoomPercent={zoomPercent}
+                scriptTitle={doc.title_page.title}
+                draftDate={doc.title_page.draft_date}
                 locale={locale}
                 dir={dir}
                 scriptDir={scriptDir}
@@ -1469,6 +1473,7 @@ export function App() {
           defaultSprintMinutes={appSettings.default_sprint_minutes}
           onUpdateDailyWordGoal={(goal) => updateAppSettings({ daily_word_goal: goal })}
           onJumpToBlock={handleJumpToBlock}
+          previewRefreshKey={`${docVersion}:${doc.paper_size}:${doc.template_id ?? ""}:${doc.title_page.title}:${doc.title_page.author}:${pagination.total_pages}:${doc.blocks.length}`}
           onSprintComplete={() =>
             showToast(
               locale === "fa"

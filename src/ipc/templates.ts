@@ -697,3 +697,191 @@ export function buildTemplateCssVars(
   return vars;
 }
 
+export type TemplateValidationResult =
+  | { ok: true; template: TemplateDefinition }
+  | { ok: false; issues: string[] };
+
+const ALLOWED_MODES = new Set(["screenplay", "stage_play"]);
+const ALLOWED_DIALOGUE_LAYOUTS = new Set(["stacked_block", "inline_hanging_column"]);
+const ALLOWED_DIRS = new Set(["rtl", "ltr"]);
+const ALLOWED_PAPER_SIZES = new Set(["a4", "letter"]);
+const ALLOWED_ALIGNS = new Set(["start", "center", "end"]);
+const ALLOWED_SCENE_NUM_POS = new Set(["inline_start", "inline_end", "both", "none"]);
+const ALLOWED_PAGE_NUM_STYLE = new Set(["persian", "latin"]);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isFiniteInRange(v: unknown, min: number, max: number): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+}
+
+function isValidOptionalString(v: unknown, maxLen: number): boolean {
+  if (v === null || v === undefined) return true;
+  return typeof v === "string" && v.length <= maxLen;
+}
+
+function validateElementSpec(
+  key: StyleElementKey,
+  raw: unknown,
+  issues: string[]
+): void {
+  if (!isPlainObject(raw)) {
+    issues.push(`${key}: expected object`);
+    return;
+  }
+  if (!isValidOptionalString(raw.font_family, 120)) {
+    issues.push(`${key}.font_family: invalid string`);
+  }
+  if (!isValidOptionalString(raw.latin_font_family, 120)) {
+    issues.push(`${key}.latin_font_family: invalid string`);
+  }
+  if (!isFiniteInRange(raw.font_size_pt, 6, 48)) {
+    issues.push(`${key}.font_size_pt: expected 6..48`);
+  }
+  if (!isFiniteInRange(raw.indent_start_mm, 0, 150)) {
+    issues.push(`${key}.indent_start_mm: expected 0..150`);
+  }
+  if (!isFiniteInRange(raw.indent_end_mm, 0, 150)) {
+    issues.push(`${key}.indent_end_mm: expected 0..150`);
+  }
+  if (!isFiniteInRange(raw.space_before_pt, 0, 72)) {
+    issues.push(`${key}.space_before_pt: expected 0..72`);
+  }
+  if (!isFiniteInRange(raw.space_after_pt, 0, 72)) {
+    issues.push(`${key}.space_after_pt: expected 0..72`);
+  }
+  if (!isFiniteInRange(raw.line_height_ratio, 1, 3)) {
+    issues.push(`${key}.line_height_ratio: expected 1..3`);
+  }
+  if (typeof raw.align !== "string" || !ALLOWED_ALIGNS.has(raw.align)) {
+    issues.push(`${key}.align: expected start|center|end`);
+  }
+  for (const boolKey of ["bold", "italic", "underline", "keep_with_next"] as const) {
+    if (typeof raw[boolKey] !== "boolean") {
+      issues.push(`${key}.${boolKey}: expected boolean`);
+    }
+  }
+  if (raw.muted !== undefined && typeof raw.muted !== "boolean") {
+    issues.push(`${key}.muted: expected boolean`);
+  }
+}
+
+export function validateImportedTemplatePayload(raw: unknown): TemplateValidationResult {
+  const issues: string[] = [];
+  if (!isPlainObject(raw)) {
+    return { ok: false, issues: ["root: expected JSON object"] };
+  }
+
+  for (const reqStr of ["id", "name_fa", "name_en"] as const) {
+    const val = raw[reqStr];
+    if (typeof val !== "string" || val.trim().length === 0 || val.length > 120) {
+      issues.push(`${reqStr}: expected non-empty string (<= 120 chars)`);
+    }
+  }
+  for (const fontStr of ["default_font_family", "default_latin_font_family"] as const) {
+    const val = raw[fontStr];
+    if (typeof val !== "string" || val.trim().length === 0 || val.length > 120) {
+      issues.push(`${fontStr}: expected non-empty string (<= 120 chars)`);
+    }
+  }
+  if (typeof raw.base_mode !== "string" || !ALLOWED_MODES.has(raw.base_mode)) {
+    issues.push("base_mode: expected screenplay|stage_play");
+  }
+  if (typeof raw.paper_size !== "string" || !ALLOWED_PAPER_SIZES.has(raw.paper_size)) {
+    issues.push("paper_size: expected a4|letter");
+  }
+  if (
+    typeof raw.default_direction !== "string" ||
+    !ALLOWED_DIRS.has(raw.default_direction)
+  ) {
+    issues.push("default_direction: expected rtl|ltr");
+  }
+  if (
+    typeof raw.dialogue_layout !== "string" ||
+    !ALLOWED_DIALOGUE_LAYOUTS.has(raw.dialogue_layout)
+  ) {
+    issues.push("dialogue_layout: expected stacked_block|inline_hanging_column");
+  }
+  if (
+    raw.scene_number_position !== undefined &&
+    (typeof raw.scene_number_position !== "string" ||
+      !ALLOWED_SCENE_NUM_POS.has(raw.scene_number_position))
+  ) {
+    issues.push("scene_number_position: invalid enum");
+  }
+  if (
+    raw.page_number_style !== undefined &&
+    (typeof raw.page_number_style !== "string" ||
+      !ALLOWED_PAGE_NUM_STYLE.has(raw.page_number_style))
+  ) {
+    issues.push("page_number_style: expected persian|latin");
+  }
+
+  if (!isFiniteInRange(raw.page_width_mm, 100, 420)) {
+    issues.push("page_width_mm: expected 100..420");
+  }
+  if (!isFiniteInRange(raw.page_height_mm, 140, 594)) {
+    issues.push("page_height_mm: expected 140..594");
+  }
+  for (const mKey of [
+    "margin_top_mm",
+    "margin_bottom_mm",
+    "margin_inline_start_mm",
+    "margin_inline_end_mm",
+  ] as const) {
+    if (!isFiniteInRange(raw[mKey], 5, 80)) {
+      issues.push(`${mKey}: expected 5..80`);
+    }
+  }
+  if (!isFiniteInRange(raw.speaker_column_mm, 0, 100)) {
+    issues.push("speaker_column_mm: expected 0..100");
+  }
+  if (!isFiniteInRange(raw.speaker_gutter_mm, 0, 30)) {
+    issues.push("speaker_gutter_mm: expected 0..30");
+  }
+  if (
+    typeof raw.speaker_suffix !== "string" ||
+    raw.speaker_suffix.length > 16
+  ) {
+    issues.push("speaker_suffix: expected string (<= 16 chars)");
+  }
+
+  if (
+    typeof raw.page_width_mm === "number" &&
+    typeof raw.margin_inline_start_mm === "number" &&
+    typeof raw.margin_inline_end_mm === "number"
+  ) {
+    const printableW =
+      raw.page_width_mm - raw.margin_inline_start_mm - raw.margin_inline_end_mm;
+    if (printableW < 40) {
+      issues.push("printable_width_mm: must be >= 40mm");
+    } else if (
+      raw.dialogue_layout === "inline_hanging_column" &&
+      typeof raw.speaker_column_mm === "number" &&
+      typeof raw.speaker_gutter_mm === "number" &&
+      raw.speaker_column_mm + raw.speaker_gutter_mm >= printableW - 20
+    ) {
+      issues.push("speaker_column_mm: leaves less than 20mm for dialogue");
+    }
+  }
+  if (
+    typeof raw.page_height_mm === "number" &&
+    typeof raw.margin_top_mm === "number" &&
+    typeof raw.margin_bottom_mm === "number" &&
+    raw.page_height_mm - raw.margin_top_mm - raw.margin_bottom_mm < 80
+  ) {
+    issues.push("printable_height_mm: must be >= 80mm");
+  }
+
+  for (const key of STYLE_ELEMENT_KEYS) {
+    validateElementSpec(key, raw[key], issues);
+  }
+
+  if (issues.length > 0) {
+    return { ok: false, issues };
+  }
+  return { ok: true, template: raw as unknown as TemplateDefinition };
+}
+

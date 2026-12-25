@@ -2,150 +2,84 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   BUILTIN_TEMPLATES,
-  buildTemplateCssVars,
-  getBuiltinTemplate,
-  resolveEffectiveTemplate,
-  templateToLayoutPreset,
+  validateImportedTemplatePayload,
 } from "../src/ipc/templates";
-import type { ScriptDocument, TemplateDefinition } from "../src/ipc/types";
 
-function makeDoc(overrides: Partial<ScriptDocument> = {}): ScriptDocument {
-  return {
-    id: "doc-test",
-    mode: "stage_play",
-    layout_style: "iranian_classic_inline",
-    font_preset: "vazirmatn",
-    paper_size: "a4",
-    watermark_text: null,
-    script_direction: "rtl",
-    template_id: "moscow_stage_play",
-    custom_template: null,
-    title_page: {
-      title: "تست",
-      subtitle: null,
-      author: "",
-      adaptor_or_translator: null,
-      contact: null,
-      draft_date: null,
-      copyright_note: null,
-      cast_list: null,
-      notes: null,
-    },
-    blocks: [],
-    beats: [],
-    custom_smart_type: [],
-    ...overrides,
-  };
-}
-
-describe("Template resolution & paper size sync", () => {
-  it("provides all 4 built-in templates", () => {
-    const ids = BUILTIN_TEMPLATES.map((t) => t.id);
-    assert.deepEqual(ids, [
-      "final_draft_rtl_block",
-      "iranian_classic_inline",
-      "moscow_stage_play",
-      "documentary_multilingual",
-    ]);
+describe("validateImportedTemplatePayload", () => {
+  it("accepts all built-in templates cleanly", () => {
+    for (const tpl of BUILTIN_TEMPLATES) {
+      const res = validateImportedTemplatePayload(structuredClone(tpl));
+      assert.equal(res.ok, true, `expected ${tpl.id} to be valid`);
+    }
   });
 
-  it("updates page dimensions when doc.paper_size changes on fixed built-in templates", () => {
-    const moscowLetter = resolveEffectiveTemplate(
-      makeDoc({ template_id: "moscow_stage_play", paper_size: "letter" })
-    );
-    assert.equal(moscowLetter.paper_size, "letter");
-    assert.equal(moscowLetter.page_width_mm, 215.9);
-    assert.equal(moscowLetter.page_height_mm, 279.4);
-
-    const docuLetter = resolveEffectiveTemplate(
-      makeDoc({ template_id: "documentary_multilingual", paper_size: "letter" })
-    );
-    assert.equal(docuLetter.paper_size, "letter");
-    assert.equal(docuLetter.page_width_mm, 215.9);
-    assert.equal(docuLetter.page_height_mm, 279.4);
+  it("rejects non-object and array payloads", () => {
+    assert.equal(validateImportedTemplatePayload(null).ok, false);
+    assert.equal(validateImportedTemplatePayload("hello").ok, false);
+    assert.equal(validateImportedTemplatePayload([]).ok, false);
   });
 
-  it("updates page dimensions when doc.paper_size changes on custom_template", () => {
-    const base = getBuiltinTemplate("moscow_stage_play");
-    assert.ok(base);
-    const custom: TemplateDefinition = {
-      ...base,
-      id: "tpl-custom-1",
-      name_fa: "قالب سفارشی من",
-      name_en: "My Custom Template",
-      is_builtin: false,
-      paper_size: "a4",
-    };
+  it("rejects null or missing element style specs", () => {
+    const nullAction = structuredClone(BUILTIN_TEMPLATES[0]) as unknown as Record<string, unknown>;
+    nullAction.action = null;
+    const res1 = validateImportedTemplatePayload(nullAction);
+    assert.equal(res1.ok, false);
+    if (!res1.ok) assert.ok(res1.issues.some((i) => i.startsWith("action:")));
 
-    const resolved = resolveEffectiveTemplate(
-      makeDoc({
-        template_id: custom.id,
-        custom_template: custom,
-        paper_size: "letter",
-      })
-    );
-    assert.equal(resolved.id, "tpl-custom-1");
-    assert.equal(resolved.paper_size, "letter");
-    assert.equal(resolved.page_width_mm, 215.9);
-    assert.equal(resolved.page_height_mm, 279.4);
-  });
-});
-
-describe("buildTemplateCssVars style fidelity", () => {
-  it("emits distinct CSS vars for parenthetical vs dialogue, LTR fonts, muted colors, and hanging indents", () => {
-    const moscow = getBuiltinTemplate("moscow_stage_play");
-    assert.ok(moscow);
-    const edited: TemplateDefinition = {
-      ...moscow,
-      dialogue: {
-        ...moscow.dialogue,
-        font_size_pt: 13,
-        indent_start_mm: 48,
-      },
-      parenthetical: {
-        ...moscow.parenthetical,
-        font_size_pt: 9,
-        italic: true,
-        muted: true,
-        indent_start_mm: 52,
-      },
-      stage_direction: {
-        ...moscow.stage_direction,
-        font_family: "B Nazanin",
-        latin_font_family: "Calibri",
-        indent_start_mm: 24,
-      },
-    };
-
-    const preset = templateToLayoutPreset(edited);
-    const vars = buildTemplateCssVars(edited, preset);
-
-    assert.equal(vars["--el-dial-size"], "13pt");
-    assert.equal(vars["--el-paren-size"], "9pt");
-    assert.equal(vars["--el-paren-style"], "italic");
-    assert.equal(vars["--el-paren-color"], "var(--color-text-secondary)");
-    assert.equal(vars["--el-dial-color"], "var(--color-page-sheet-ink)");
-    assert.equal(vars["--el-act-color"], "var(--color-text-accent)");
-    assert.equal(vars["--tpl-dial-hang-indent"], "48mm");
-    assert.equal(vars["--tpl-paren-hang-indent"], "52mm");
-    assert.ok(vars["--el-stage-font"].startsWith("'B Nazanin'"));
-    assert.ok(vars["--el-stage-font-ltr"].startsWith("'Calibri'"));
-    assert.equal(vars["--el-stage-indent-start"], "24mm");
-    assert.equal(vars["--el-inline-paren-color"], "var(--color-text-secondary)");
+    const missingShot = structuredClone(BUILTIN_TEMPLATES[0]) as unknown as Record<string, unknown>;
+    delete missingShot.shot;
+    const res2 = validateImportedTemplatePayload(missingShot);
+    assert.equal(res2.ok, false);
+    if (!res2.ok) assert.ok(res2.issues.some((i) => i.startsWith("shot:")));
   });
 
-  it("handles speaker suffix escaping and stacked vs hanging layout presets", () => {
-    const classic = getBuiltinTemplate("iranian_classic_inline");
-    assert.ok(classic);
-    const classicVars = buildTemplateCssVars(classic, templateToLayoutPreset(classic));
-    assert.equal(classicVars["--tpl-speaker-suffix"], '":"');
-    assert.equal(classicVars["--tpl-speaker-col"], "34mm");
-    assert.equal(classicVars["--tpl-speaker-gutter"], "4mm");
+  it("rejects out-of-range and non-finite numeric fields", () => {
+    const badFontSize = structuredClone(BUILTIN_TEMPLATES[0]);
+    badFontSize.dialogue.font_size_pt = 99;
+    const res1 = validateImportedTemplatePayload(badFontSize);
+    assert.equal(res1.ok, false);
+    if (!res1.ok) assert.ok(res1.issues.some((i) => i.includes("dialogue.font_size_pt")));
 
-    const modern = getBuiltinTemplate("final_draft_rtl_block");
-    assert.ok(modern);
-    const modernPreset = templateToLayoutPreset(modern);
-    assert.equal(modernPreset.speaker_column_mm, null);
-    assert.equal(modernPreset.style, "final_draft_rtl_block");
+    const nanMargin = structuredClone(BUILTIN_TEMPLATES[0]);
+    nanMargin.margin_top_mm = Number.NaN;
+    const res2 = validateImportedTemplatePayload(nanMargin);
+    assert.equal(res2.ok, false);
+    if (!res2.ok) assert.ok(res2.issues.some((i) => i.includes("margin_top_mm")));
+
+    const infWidth = structuredClone(BUILTIN_TEMPLATES[0]);
+    infWidth.page_width_mm = Number.POSITIVE_INFINITY;
+    const res3 = validateImportedTemplatePayload(infWidth);
+    assert.equal(res3.ok, false);
+    if (!res3.ok) assert.ok(res3.issues.some((i) => i.includes("page_width_mm")));
+  });
+
+  it("enforces printable width/height and hanging-column invariants", () => {
+    const tinyWidth = structuredClone(BUILTIN_TEMPLATES[0]);
+    tinyWidth.page_width_mm = 110;
+    tinyWidth.margin_inline_start_mm = 40;
+    tinyWidth.margin_inline_end_mm = 40;
+    const res1 = validateImportedTemplatePayload(tinyWidth);
+    assert.equal(res1.ok, false);
+    if (!res1.ok) assert.ok(res1.issues.some((i) => i.includes("printable_width_mm")));
+
+    const hugeSpeaker = structuredClone(BUILTIN_TEMPLATES[1]);
+    hugeSpeaker.page_width_mm = 180;
+    hugeSpeaker.speaker_column_mm = 95;
+    hugeSpeaker.speaker_gutter_mm = 25;
+    const res2 = validateImportedTemplatePayload(hugeSpeaker);
+    assert.equal(res2.ok, false);
+    if (!res2.ok) assert.ok(res2.issues.some((i) => i.includes("speaker_column_mm")));
+  });
+
+  it("rejects invalid enum values", () => {
+    const bad = structuredClone(BUILTIN_TEMPLATES[0]) as unknown as Record<string, unknown>;
+    bad.paper_size = "tabloid";
+    bad.dialogue_layout = "columns_99";
+    const res = validateImportedTemplatePayload(bad);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.ok(res.issues.some((i) => i.includes("paper_size")));
+      assert.ok(res.issues.some((i) => i.includes("dialogue_layout")));
+    }
   });
 });

@@ -17,6 +17,7 @@ ttf-parser = "0.25"
 typst = "=0.15.1"
 typst-layout = "=0.15.1"
 typst-pdf = "=0.15.1"
+typst-svg = "=0.15.1"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

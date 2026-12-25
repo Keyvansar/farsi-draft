@@ -293,6 +293,7 @@ export interface LocationStat {
 }
 
 export interface ScriptAnalytics {
+  paper_size: PaperSize;
   total_seconds: number;
   formatted_duration_latin: string;
   formatted_duration_fa: string;
@@ -417,6 +418,26 @@ export interface DiffReport {
 export interface ZwnjLexiconConfig {
   deny_words: string[];
   custom_joins: string[];
+}
+
+export interface FontDiagnosticItem {
+  family: string;
+  role: "persian" | "latin" | string;
+  fallback: string;
+}
+
+export interface FontDiagnostics {
+  checked_families: string[];
+  missing_fonts: FontDiagnosticItem[];
+  all_available: boolean;
+}
+
+export interface PagePreviewSvg {
+  page_index: number;
+  total_pages: number;
+  width_pt: number;
+  height_pt: number;
+  svg: string;
 }
 
 export interface AutosavePolicy {

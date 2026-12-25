@@ -437,6 +437,110 @@ pub fn list_available_fonts() -> Vec<FontCatalogEntry> {
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FontDiagnosticItem {
+    pub family: String,
+    /// `"persian"` or `"latin"`.
+    pub role: String,
+    /// Active bundled offline fallback family (`"Parastoo"`, `"Vazirmatn"`, or `"IBM Plex Sans"`).
+    pub fallback: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FontDiagnostics {
+    pub checked_families: Vec<String>,
+    pub missing_fonts: Vec<FontDiagnosticItem>,
+    pub all_available: bool,
+}
+
+fn fallback_for_missing_font(family: &str, role: &str) -> &'static str {
+    if role == "latin" {
+        return "IBM Plex Sans";
+    }
+    let fuzzy = normalize_family_fuzzy(family);
+    const CLASSIC_HINTS: [&str; 7] = [
+        "lotus", "nazanin", "zar", "mitra", "roya", "parastoo", "serif",
+    ];
+    if CLASSIC_HINTS.iter().any(|hint| fuzzy.contains(hint)) {
+        "Parastoo"
+    } else {
+        "Vazirmatn"
+    }
+}
+
+pub fn validate_template_fonts(template: &crate::model::TemplateDefinition) -> FontDiagnostics {
+    let available = list_available_fonts();
+    let available_exact: HashSet<String> = available
+        .iter()
+        .map(|entry| entry.family.to_lowercase())
+        .collect();
+    let available_fuzzy: HashSet<String> = available
+        .iter()
+        .map(|entry| normalize_family_fuzzy(&entry.family))
+        .collect();
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut checked_families = Vec::new();
+    let mut missing_fonts = Vec::new();
+
+    let mut check_family = |raw: &str, role: &str| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let key = format!("{role}:{}", trimmed.to_lowercase());
+        if !seen.insert(key) {
+            return;
+        }
+        if !checked_families
+            .iter()
+            .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+        {
+            checked_families.push(trimmed.to_string());
+        }
+        let exact = trimmed.to_lowercase();
+        let fuzzy = normalize_family_fuzzy(trimmed);
+        let found = available_exact.contains(&exact)
+            || (!fuzzy.is_empty() && available_fuzzy.contains(&fuzzy));
+        if !found {
+            missing_fonts.push(FontDiagnosticItem {
+                family: trimmed.to_string(),
+                role: role.to_string(),
+                fallback: fallback_for_missing_font(trimmed, role).to_string(),
+            });
+        }
+    };
+
+    check_family(&template.default_font_family, "persian");
+    check_family(&template.default_latin_font_family, "latin");
+    for spec in [
+        &template.act_heading,
+        &template.scene_heading,
+        &template.action,
+        &template.character,
+        &template.parenthetical,
+        &template.inline_parenthetical,
+        &template.dialogue,
+        &template.stage_direction,
+        &template.transition,
+        &template.shot,
+    ] {
+        if let Some(ref f) = spec.font_family {
+            check_family(f, "persian");
+        }
+        if let Some(ref f) = spec.latin_font_family {
+            check_family(f, "latin");
+        }
+    }
+
+    let all_available = missing_fonts.is_empty();
+    FontDiagnostics {
+        checked_families,
+        missing_fonts,
+        all_available,
+    }
+}
+
 pub fn load_font_files_for_families(families: &[&str]) -> Vec<Vec<u8>> {
     let records = system_fonts();
     let mut loaded_paths: HashSet<PathBuf> = HashSet::new();
@@ -518,6 +622,38 @@ mod tests {
         assert!(empty.is_empty());
         assert_eq!(normalize_family_fuzzy("B Lotus"), "blotus");
         assert_eq!(normalize_family_fuzzy("B-Nazanin"), "bnazanin");
+    }
+
+    #[test]
+    fn validate_template_fonts_reports_missing_with_fallbacks_and_deduplicates() {
+        let bundled = crate::model::TemplateDefinition::builtin_by_id("final_draft_rtl_block")
+            .expect("builtin final_draft_rtl_block template");
+        let ok_diag = validate_template_fonts(&bundled);
+        assert!(ok_diag.all_available);
+        assert!(ok_diag.missing_fonts.is_empty());
+
+        let mut custom = bundled;
+        custom.default_font_family = "__MissingPersianLotus__".into();
+        custom.default_latin_font_family = "__MissingLatinFont__".into();
+        custom.dialogue.font_family = Some("__MissingPersianLotus__".into());
+        custom.action.latin_font_family = Some("__MissingLatinFont__".into());
+        let diag = validate_template_fonts(&custom);
+        assert!(!diag.all_available);
+        assert_eq!(diag.missing_fonts.len(), 2);
+        let fa = diag
+            .missing_fonts
+            .iter()
+            .find(|m| m.role == "persian")
+            .expect("missing persian");
+        assert_eq!(fa.family, "__MissingPersianLotus__");
+        assert_eq!(fa.fallback, "Parastoo");
+        let en = diag
+            .missing_fonts
+            .iter()
+            .find(|m| m.role == "latin")
+            .expect("missing latin");
+        assert_eq!(en.family, "__MissingLatinFont__");
+        assert_eq!(en.fallback, "IBM Plex Sans");
     }
 
     #[test]

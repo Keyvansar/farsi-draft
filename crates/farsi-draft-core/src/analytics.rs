@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{ElementKind, LayoutPreset, ScriptBlock, ScriptDocument};
+use crate::model::{ElementKind, LayoutPreset, PaperSize, ScriptBlock, ScriptDocument};
 use crate::pagination::paginate_document;
 use crate::persian::to_persian_digits;
 use crate::smart_type::{parse_scene_heading_parts, strip_character_extension};
@@ -33,6 +33,7 @@ pub struct LocationStat {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScriptAnalytics {
+    pub paper_size: PaperSize,
     pub total_seconds: u64,
     pub formatted_duration_latin: String,
     pub formatted_duration_fa: String,
@@ -213,7 +214,7 @@ pub fn compute_analytics(doc: &ScriptDocument) -> ScriptAnalytics {
     let formatted_duration_fa = to_persian_digits(&formatted_duration_latin);
 
     let pagination = paginate_document(doc);
-    let preset = LayoutPreset::for_layout(doc.layout_style, doc.paper_size);
+    let preset = LayoutPreset::from_template(&doc.effective_template());
     let lpp = preset.lines_per_page.max(1);
     let occupied_lines: usize = pagination
         .pages
@@ -259,6 +260,7 @@ pub fn compute_analytics(doc: &ScriptDocument) -> ScriptAnalytics {
     locations.sort_by(|a, b| b.scene_count.cmp(&a.scene_count).then_with(|| a.name.cmp(&b.name)));
 
     ScriptAnalytics {
+        paper_size: doc.paper_size,
         total_seconds,
         formatted_duration_latin,
         formatted_duration_fa,
@@ -424,5 +426,20 @@ mod tests {
         assert_eq!(a.action_words, 3);
         assert_eq!(a.dialogue_words, 0);
         assert!(a.characters.is_empty());
+    }
+
+    #[test]
+    fn analytics_tracks_paper_size_and_effective_template() {
+        let mut doc = doc_with(vec![
+            blk("s1", ElementKind::SceneHeading, "داخلی. اتاق - روز"),
+            blk("a1", ElementKind::Action, "یک دو سه چهار پنج"),
+        ]);
+        doc.paper_size = PaperSize::Letter;
+        let a = compute_analytics(&doc);
+        assert_eq!(a.paper_size, PaperSize::Letter);
+
+        doc.paper_size = PaperSize::A4;
+        let b = compute_analytics(&doc);
+        assert_eq!(b.paper_size, PaperSize::A4);
     }
 }

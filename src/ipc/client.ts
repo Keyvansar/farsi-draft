@@ -8,9 +8,11 @@ import type {
   ExportFormat,
   ExportResultDto,
   FontCatalogEntry,
+  FontDiagnostics,
   HygieneResponseDto,
   ImportFormat,
   LayoutStyle,
+  PagePreviewSvg,
   PdfExportOptions,
   ProjectStateDto,
   ProjectTemplate,
@@ -291,5 +293,31 @@ export const ipc = {
 
   importWebFile(filename: string, content: string): Promise<ProjectStateDto> {
     return getFallback().then((fb) => fb.importWebFile(filename, content));
+  },
+
+  validateTemplateFonts(template?: TemplateDefinition | null): Promise<FontDiagnostics> {
+    return isTauriRuntime()
+      ? invoke<FontDiagnostics>("validate_template_fonts", {
+          template: template ?? null,
+        })
+      : getFallback().then((fb) => fb.validateTemplateFonts(template));
+  },
+
+  renderPagePreviewSvg(
+    pageIndex: number,
+    options?: Partial<PdfExportOptions> | null
+  ): Promise<PagePreviewSvg> {
+    const opts: PdfExportOptions = {
+      include_title_page: options?.include_title_page ?? true,
+      include_scene_numbers: options?.include_scene_numbers ?? true,
+      include_ghost_beats: options?.include_ghost_beats ?? false,
+      batch_recipients: options?.batch_recipients ?? [],
+    };
+    return isTauriRuntime()
+      ? invoke<PagePreviewSvg>("render_page_preview_svg", {
+          page_index: pageIndex,
+          options: opts,
+        })
+      : getFallback().then((fb) => fb.renderPagePreviewSvg(pageIndex, opts));
   },
 };

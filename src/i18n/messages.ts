@@ -196,7 +196,14 @@ export interface Messages {
   analyticsEmpty: string;
   estimatedRuntime: string;
   timingFormulaNote: string;
-  formattedPages: string;
+  formattedPages: (paper: "a4" | "letter") => string;
+  fontDiagnosticsTitle: string;
+  printPreviewTab: string;
+  printPreviewEmpty: string;
+  printPreviewRefresh: string;
+  printPreviewTitlePage: string;
+  printPreviewError: string;
+  templateImportTooLarge: string;
   totalScenes: string;
   dialogueWords: string;
   actionWords: string;
@@ -535,7 +542,14 @@ export const MESSAGES: Record<Locale, Messages> = {
     analyticsEmpty: "با افزودن صحنه و دیالوگ، گزارش زمان اجرا و شخصیت‌ها اینجا نمایش داده می‌شود.",
     estimatedRuntime: "زمان تخمینی اجرا",
     timingFormulaNote: "مدل زمان‌سنجی دوگانه فارسی: حدود ۱۳۰ واژه دیالوگ در دقیقه، حدود ۱۸۰ واژه توضیح صحنه در دقیقه و ۳ ثانیه استقرار برای هر صحنه.",
-    formattedPages: "حجم صفحه (A4)",
+    formattedPages: (paper) => `حجم صفحه (${paper === "letter" ? "Letter" : "A4"})`,
+    fontDiagnosticsTitle: "فونت سیستمی یافت نشد — جایگزین آفلاین فعال است",
+    printPreviewTab: "پیش‌نمایش",
+    printPreviewEmpty: "پیش‌نمایش چاپ پس از افزودن متن نمایش داده می‌شود.",
+    printPreviewRefresh: "بروزرسانی پیش‌نمایش",
+    printPreviewTitlePage: "صفحه عنوان",
+    printPreviewError: "تولید پیش‌نمایش چاپ ناموفق بود.",
+    templateImportTooLarge: "حجم فایل قالب بیشتر از حد مجاز (۲۵۶ کیلوبایت) است.",
     totalScenes: "تعداد صحنه‌ها",
     dialogueWords: "واژگان دیالوگ",
     actionWords: "واژگان توضیح صحنه",
@@ -874,7 +888,14 @@ export const MESSAGES: Record<Locale, Messages> = {
     analyticsEmpty: "Add scenes and dialogue to inspect runtime estimates, characters, and locations.",
     estimatedRuntime: "Estimated Runtime",
     timingFormulaNote: "Persian dual-metric cadence: ~130 dialogue wpm, ~180 action wpm, plus 3s establishment per scene.",
-    formattedPages: "Formatted Pages",
+    formattedPages: (paper) => `Formatted Pages (${paper === "letter" ? "Letter" : "A4"})`,
+    fontDiagnosticsTitle: "System font unavailable — offline fallback active",
+    printPreviewTab: "Preview",
+    printPreviewEmpty: "Print preview will appear once the script has content.",
+    printPreviewRefresh: "Refresh preview",
+    printPreviewTitlePage: "Title page",
+    printPreviewError: "Failed to render print preview.",
+    templateImportTooLarge: "Template file exceeds maximum allowed size (256 KB).",
     totalScenes: "Total Scenes",
     dialogueWords: "Dialogue Words",
     actionWords: "Action Words",

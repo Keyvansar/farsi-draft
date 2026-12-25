@@ -6,7 +6,7 @@ export type TutorialChapterId = "basics" | "craft" | "structure" | "production";
 
 export type TutorialPlacement = "center" | "bottom" | "top" | "inline-start" | "inline-end";
 
-export type TutorialInspectorTab = "notes" | "cast" | "tags" | "revisions" | "goals";
+export type TutorialInspectorTab = "notes" | "cast" | "tags" | "revisions" | "goals" | "preview";
 
 export interface TutorialNarrationTrack {
   /** Stable identifier used when mapping generated audio files later. */

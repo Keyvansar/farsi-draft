@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   EyeOff,
   FileSpreadsheet,
   GitBranch,
@@ -10,6 +12,8 @@ import {
   Mic2,
   Pause,
   Play,
+  Printer,
+  RefreshCw,
   RotateCcw,
   StickyNote,
   Tag,
@@ -20,9 +24,11 @@ import {
   X,
 } from "lucide-react";
 import type { Locale } from "../i18n/messages";
-import { formatNumber } from "../i18n/messages";
+import { formatNumber, MESSAGES } from "../i18n/messages";
+import { ipc } from "../ipc/client";
 import { generateId } from "../ipc/persianLocal";
 import type {
+  PagePreviewSvg,
   ProductionTag,
   RevisionColorId,
   RevisionSet,
@@ -33,7 +39,7 @@ import type {
   TagCategory,
 } from "../ipc/types";
 
-export type InspectorTab = "notes" | "cast" | "tags" | "revisions" | "goals";
+export type InspectorTab = "notes" | "cast" | "tags" | "revisions" | "goals" | "preview";
 
 export interface StudioInspectorProps {
   open: boolean;
@@ -70,6 +76,7 @@ export interface StudioInspectorProps {
   onUpdateDailyWordGoal: (goal: number) => void;
   onJumpToBlock: (blockId: string) => void;
   onSprintComplete?: () => void;
+  previewRefreshKey?: string | number;
 }
 
 const NOTE_COLORS: { id: ScriptNote["color"]; fa: string; en: string }[] = [
@@ -123,8 +130,71 @@ export function StudioInspector({
   onUpdateDailyWordGoal,
   onJumpToBlock,
   onSprintComplete,
+  previewRefreshKey,
 }: StudioInspectorProps) {
   const isFa = locale === "fa";
+  const t = MESSAGES[locale];
+
+  const [previewPageIndex, setPreviewPageIndex] = useState(0);
+  const [previewIncludeTitlePage, setPreviewIncludeTitlePage] = useState(true);
+  const [previewData, setPreviewData] = useState<PagePreviewSvg | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewNonce, setPreviewNonce] = useState(0);
+
+  useEffect(() => {
+    if (!open || activeTab !== "preview") return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setPreviewLoading(true);
+      setPreviewError(null);
+      ipc
+        .renderPagePreviewSvg(previewPageIndex, {
+          include_title_page: previewIncludeTitlePage,
+          include_scene_numbers: true,
+        })
+        .then((res) => {
+          if (cancelled) return;
+          setPreviewData(res);
+          if (res.page_index !== previewPageIndex) {
+            setPreviewPageIndex(res.page_index);
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setPreviewError(err instanceof Error ? err.message : t.printPreviewError);
+        })
+        .finally(() => {
+          if (!cancelled) setPreviewLoading(false);
+        });
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    open,
+    activeTab,
+    previewPageIndex,
+    previewIncludeTitlePage,
+    previewRefreshKey,
+    previewNonce,
+    t.printPreviewError,
+  ]);
+
+  useEffect(() => {
+    if (!previewData?.svg) {
+      setPreviewUrl(null);
+      return;
+    }
+    const blob = new Blob([previewData.svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    setPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [previewData?.svg]);
   const [selectedTagCat, setSelectedTagCat] = useState<string>("all");
 
   // Notes composer state
@@ -249,6 +319,7 @@ export function StudioInspector({
               ["tags", isFa ? "تفکیک" : "Tags", Tag],
               ["revisions", isFa ? "بازبینی" : "Revisions", GitBranch],
               ["goals", isFa ? "هدف" : "Goals", Target],
+              ["preview", t.printPreviewTab, Printer],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -861,6 +932,114 @@ export function StudioInspector({
                   <span>{isFa ? "بازنشانی" : "Reset"}</span>
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "preview" && (
+          <div className="inspector-section inspector-preview-section">
+            <div className="inspector-preview-toolbar">
+              <div className="inspector-preview-stepper">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={previewLoading || previewPageIndex <= 0}
+                  aria-label={isFa ? "صفحه قبل" : "Previous page"}
+                  onClick={() => setPreviewPageIndex((p) => Math.max(0, p - 1))}
+                >
+                  {isFa ? (
+                    <ChevronRight size={15} aria-hidden="true" />
+                  ) : (
+                    <ChevronLeft size={15} aria-hidden="true" />
+                  )}
+                </button>
+                <span className="inspector-preview-page-label">
+                  {previewData
+                    ? isFa
+                      ? `صفحه ${formatNumber(previewData.page_index + 1, locale)} از ${formatNumber(previewData.total_pages, locale)}`
+                      : `Page ${previewData.page_index + 1} of ${previewData.total_pages}`
+                    : isFa
+                    ? "صفحه ۱"
+                    : "Page 1"}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={
+                    previewLoading ||
+                    !previewData ||
+                    previewPageIndex >= previewData.total_pages - 1
+                  }
+                  aria-label={isFa ? "صفحه بعد" : "Next page"}
+                  onClick={() =>
+                    setPreviewPageIndex((p) =>
+                      previewData ? Math.min(previewData.total_pages - 1, p + 1) : p
+                    )
+                  }
+                >
+                  {isFa ? (
+                    <ChevronLeft size={15} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={15} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                disabled={previewLoading}
+                aria-label={t.printPreviewRefresh}
+                title={t.printPreviewRefresh}
+                onClick={() => setPreviewNonce((n) => n + 1)}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+              </button>
+            </div>
+
+            <label className="checkbox-row inspector-preview-toggle">
+              <input
+                type="checkbox"
+                checked={previewIncludeTitlePage}
+                onChange={(e) => {
+                  setPreviewIncludeTitlePage(e.target.checked);
+                  setPreviewPageIndex(0);
+                }}
+              />
+              <span>{t.printPreviewTitlePage}</span>
+            </label>
+
+            {previewError && (
+              <div className="error-summary" role="alert">
+                <span>{previewError}</span>
+                <button
+                  type="button"
+                  className="modal-btn modal-btn--compact"
+                  onClick={() => setPreviewNonce((n) => n + 1)}
+                >
+                  {t.retry}
+                </button>
+              </div>
+            )}
+
+            <div className="inspector-preview-stage" aria-busy={previewLoading}>
+              {previewLoading && !previewUrl ? (
+                <div className="inspector-preview-skeleton" />
+              ) : previewUrl && previewData ? (
+                <img
+                  className="inspector-preview-img"
+                  src={previewUrl}
+                  alt={
+                    isFa
+                      ? `پیش‌نمایش صفحه ${formatNumber(previewData.page_index + 1, locale)}`
+                      : `Print preview page ${previewData.page_index + 1}`
+                  }
+                  style={{
+                    aspectRatio: `${previewData.width_pt} / ${previewData.height_pt}`,
+                  }}
+                />
+              ) : (
+                <p className="view-subtitle">{t.printPreviewEmpty}</p>
+              )}
             </div>
           </div>
         )}

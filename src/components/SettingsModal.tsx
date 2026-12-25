@@ -30,6 +30,8 @@ import {
   resolveTextDirection,
   sanitizeAppSettings,
 } from "../ipc/persianLocal";
+import { ipc } from "../ipc/client";
+import { validateImportedTemplatePayload } from "../ipc/templates";
 import { DEFAULT_CONTINUATION_CONFIG } from "../ipc/studioTools";
 import type {
   AppSettings,
@@ -37,6 +39,7 @@ import type {
   DialogueLayout,
   ElementStyleSpec,
   FontCatalogEntry,
+  FontDiagnostics,
   PaperSize,
   ScriptDirection,
   ShortcutActionId,
@@ -177,60 +180,7 @@ function specPreviewStyle(
   };
 }
 
-function clampNum(v: unknown, min: number, max: number, fallback: number): number {
-  return typeof v === "number" && Number.isFinite(v)
-    ? Math.max(min, Math.min(max, v))
-    : fallback;
-}
 
-function sanitizeElementSpec(spec: ElementStyleSpec): ElementStyleSpec {
-  return {
-    ...spec,
-    font_size_pt: clampNum(spec.font_size_pt, 6, 48, 12),
-    indent_start_mm: clampNum(spec.indent_start_mm, 0, 150, 0),
-    indent_end_mm: clampNum(spec.indent_end_mm, 0, 150, 0),
-    space_before_pt: clampNum(spec.space_before_pt, 0, 72, 0),
-    space_after_pt: clampNum(spec.space_after_pt, 0, 72, 0),
-    line_height_ratio: clampNum(spec.line_height_ratio, 1, 3, 1.6),
-  };
-}
-
-function sanitizeImportedTemplate(raw: TemplateDefinition): TemplateDefinition {
-  return {
-    ...raw,
-    page_width_mm: clampNum(raw.page_width_mm, 100, 420, 210),
-    page_height_mm: clampNum(raw.page_height_mm, 140, 594, 297),
-    margin_top_mm: clampNum(raw.margin_top_mm, 5, 80, 20),
-    margin_bottom_mm: clampNum(raw.margin_bottom_mm, 5, 80, 20),
-    margin_inline_start_mm: clampNum(raw.margin_inline_start_mm, 5, 80, 25),
-    margin_inline_end_mm: clampNum(raw.margin_inline_end_mm, 5, 80, 20),
-    speaker_column_mm: clampNum(raw.speaker_column_mm, 0, 100, 34),
-    speaker_gutter_mm: clampNum(raw.speaker_gutter_mm, 0, 30, 4),
-    act_heading: sanitizeElementSpec(raw.act_heading),
-    scene_heading: sanitizeElementSpec(raw.scene_heading),
-    action: sanitizeElementSpec(raw.action),
-    character: sanitizeElementSpec(raw.character),
-    parenthetical: sanitizeElementSpec(raw.parenthetical),
-    inline_parenthetical: sanitizeElementSpec(raw.inline_parenthetical),
-    dialogue: sanitizeElementSpec(raw.dialogue),
-    stage_direction: sanitizeElementSpec(raw.stage_direction),
-    transition: sanitizeElementSpec(raw.transition),
-    shot: sanitizeElementSpec(raw.shot),
-  };
-}
-
-function isValidTemplatePayload(raw: unknown): raw is TemplateDefinition {
-  if (!raw || typeof raw !== "object") return false;
-  const obj = raw as Record<string, unknown>;
-  return (
-    typeof obj.id === "string" &&
-    typeof obj.name_fa === "string" &&
-    typeof obj.name_en === "string" &&
-    typeof obj.scene_heading === "object" &&
-    typeof obj.dialogue === "object" &&
-    typeof obj.action === "object"
-  );
-}
 
 export function SettingsModal({
   open,
@@ -278,6 +228,7 @@ export function SettingsModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [fontDiagnostics, setFontDiagnostics] = useState<FontDiagnostics | null>(null);
 
   // ZWNJ lexicon editor state
   const [denyDraft, setDenyDraft] = useState("");
@@ -305,6 +256,22 @@ export function SettingsModal({
     }
     wasOpenRef.current = open;
   }, [open, initialTab, template]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    ipc
+      .validateTemplateFonts(draft)
+      .then((diag) => {
+        if (!cancelled) setFontDiagnostics(diag);
+      })
+      .catch(() => {
+        if (!cancelled) setFontDiagnostics(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, draft]);
 
   useEffect(() => {
     if (!capturingAction) return;
@@ -490,18 +457,25 @@ export function SettingsModal({
     e.target.value = "";
     if (!file) return;
     setTemplateError(null);
+    if (file.size > 256 * 1024) {
+      setTemplateError(t.templateImportTooLarge);
+      return;
+    }
     try {
       const text = await file.text();
       const parsed: unknown = JSON.parse(text);
-      if (!isValidTemplatePayload(parsed)) {
-        setTemplateError(t.templateImportError);
+      const validation = validateImportedTemplatePayload(parsed);
+      if (!validation.ok) {
+        setTemplateError(`${t.templateImportError} (${validation.issues[0]})`);
         return;
       }
-      const imported: TemplateDefinition = sanitizeImportedTemplate({
-        ...parsed,
-        id: parsed.is_builtin ? generateId("tpl") : parsed.id || generateId("tpl"),
+      const imported: TemplateDefinition = {
+        ...validation.template,
+        id: validation.template.is_builtin
+          ? generateId("tpl")
+          : validation.template.id || generateId("tpl"),
         is_builtin: false,
-      });
+      };
       await onSaveCustomTemplate(imported);
       onNotify(t.templateImportedToast);
     } catch {
@@ -693,6 +667,26 @@ export function SettingsModal({
           </nav>
 
           <div className="prefs-content">
+
+        {(activeTab === "styles" || activeTab === "page") &&
+          fontDiagnostics &&
+          !fontDiagnostics.all_available && (
+            <div className="font-diagnostics-banner" role="status">
+              <strong className="font-diagnostics-title">{t.fontDiagnosticsTitle}</strong>
+              <div className="font-diagnostics-list">
+                {fontDiagnostics.missing_fonts.map((item) => (
+                  <span
+                    key={`${item.role}:${item.family}`}
+                    className="font-diagnostics-chip"
+                  >
+                    <bdi>{item.family}</bdi>{" "}
+                    {isFa ? "←" : "→"}{" "}
+                    <bdi>{item.fallback}</bdi>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
         {activeTab === "styles" && (
           <div className="settings-styles-layout">

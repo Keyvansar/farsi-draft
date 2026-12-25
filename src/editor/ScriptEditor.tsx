@@ -35,7 +35,7 @@ import type {
   ZwnjLexiconConfig,
 } from "../ipc/types";
 import type { Locale } from "../i18n/messages";
-import { formatNumber, MESSAGES } from "../i18n/messages";
+import { formatNumber, MESSAGES, toPersianDigits } from "../i18n/messages";
 import {
   blocksToPmDoc,
   BoldMark,
@@ -63,7 +63,11 @@ import {
   toggleInlineMark,
 } from "./KeymapStateMachineExtension";
 import { PersianInputExtension, zwnjVisualPluginKey } from "./PersianInputExtension";
-import { PaginatedCanvasExtension, paginationPluginKey } from "./PaginatedCanvasLayout";
+import {
+  PaginatedCanvasExtension,
+  paginationPluginKey,
+  type PageRunningHeaderMeta,
+} from "./PaginatedCanvasLayout";
 import { SmartTypePopover } from "./SmartTypePopover";
 
 export interface ScriptEditorHandle {
@@ -115,6 +119,8 @@ export interface ScriptEditorProps {
   tagCategories?: TagCategory[];
   tagModeActive?: boolean;
   zoomPercent?: number;
+  scriptTitle?: string;
+  draftDate?: string | null;
   onBlocksChange: (blocks: ScriptBlock[]) => void;
   onActiveKindChange: (kind: ElementKind) => void;
   onActiveBlockChange?: (blockId: string | null) => void;
@@ -809,6 +815,8 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       tagCategories = [],
       tagModeActive = false,
       zoomPercent = 100,
+      scriptTitle = "",
+      draftDate = null,
       onBlocksChange,
       onActiveKindChange,
       onActiveBlockChange,
@@ -827,6 +835,22 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
     const effectiveScriptDir: "rtl" | "ltr" = scriptDir ?? dir;
     const perBlockAutoDir = template?.per_block_auto_dir ?? true;
     const autoInlineParenthetical = template?.auto_inline_parenthetical ?? true;
+
+    const activeRevision = useMemo(
+      () => revisions.find((r) => r.id === activeRevisionId) ?? null,
+      [revisions, activeRevisionId]
+    );
+
+    const runningHeader = useMemo<PageRunningHeaderMeta>(
+      () => ({
+        title: scriptTitle,
+        draftDate,
+        revisionName: activeRevision?.name ?? null,
+        revisionColor: activeRevision?.color ?? null,
+        pageNumberStyle: locale === "fa" ? "persian" : "latin",
+      }),
+      [scriptTitle, draftDate, activeRevision, locale]
+    );
 
     const scrollerRef = useRef<HTMLDivElement | null>(null);
     const mountRef = useRef<HTMLDivElement | null>(null);
@@ -1093,7 +1117,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           }),
           FindHighlightExtension,
           PaginatedCanvasExtension.configure({
-            initialMeta: { pagination, paginatedMode, locale },
+            initialMeta: { pagination, paginatedMode, locale, runningHeader },
           }),
         ],
         content: blocksToPmDoc(initialBlocks),
@@ -1284,10 +1308,15 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       if (!editor) return;
       editor.view.dispatch(
         editor.state.tr
-          .setMeta(paginationPluginKey, { pagination, paginatedMode, locale })
+          .setMeta(paginationPluginKey, {
+            pagination,
+            paginatedMode,
+            locale,
+            runningHeader,
+          })
           .setMeta("addToHistory", false)
       );
-    }, [pagination, paginatedMode, locale]);
+    }, [pagination, paginatedMode, locale, runningHeader]);
 
     // Update Studio Overlays (revision change bars, note badges, character highlight, tags, alternates)
     useEffect(() => {
@@ -1778,13 +1807,33 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           style={sheetStyle}
         >
           {paginatedMode && (
-            <div className="sheet-header" aria-hidden="true">
-              <span>{t.pageLabel(1)}</span>
-              <span className="sheet-header-meta">
-                {locale === "fa"
-                  ? `${formatNumber(pagination.total_pages, locale)} صفحه`
-                  : `${pagination.total_pages} ${pagination.total_pages === 1 ? "page" : "pages"}`}
-              </span>
+            <div className="sheet-header sheet-running-header" aria-hidden="true">
+              <div className="sheet-running-header__lead">
+                <span className="sheet-running-header__title">
+                  {runningHeader.title.trim() ||
+                    (locale === "fa" ? "بدون عنوان" : "Untitled")}
+                </span>
+                {runningHeader.draftDate?.trim() && (
+                  <span className="sheet-running-header__date">
+                    {runningHeader.draftDate.trim()}
+                  </span>
+                )}
+              </div>
+              <div className="sheet-running-header__meta">
+                {runningHeader.revisionName && runningHeader.revisionColor && (
+                  <span
+                    className="revision-header-pill"
+                    data-revision-color={runningHeader.revisionColor}
+                  >
+                    {runningHeader.revisionName}
+                  </span>
+                )}
+                <span className="sheet-running-header__page">
+                  {locale === "fa"
+                    ? `صفحه ${toPersianDigits("1")} از ${formatNumber(pagination.total_pages, locale)}`
+                    : `Page 1 of ${pagination.total_pages}`}
+                </span>
+              </div>
             </div>
           )}
 

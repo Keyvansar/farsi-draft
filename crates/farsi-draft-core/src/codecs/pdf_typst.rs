@@ -5,7 +5,7 @@
 //! renders them as literal text content without ever evaluating markup interpolation.
 
 use std::collections::HashSet;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use chrono::{Datelike, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
@@ -559,6 +559,100 @@ pub(crate) fn compile_typst_document(
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PagePreviewSvg {
+    pub page_index: usize,
+    pub total_pages: usize,
+    pub width_pt: f64,
+    pub height_pt: f64,
+    pub svg: String,
+}
+
+struct CachedCompiledDoc {
+    key: u64,
+    doc: PagedDocument,
+}
+
+static PREVIEW_CACHE: OnceLock<Mutex<Option<CachedCompiledDoc>>> = OnceLock::new();
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn preview_cache_key(doc: &ScriptDocument, opts: &PdfExportOptions) -> u64 {
+    let payload = serde_json::to_vec(&(doc, opts)).unwrap_or_default();
+    fnv1a_64(&payload)
+}
+
+#[cfg(test)]
+fn cached_preview_key() -> Option<u64> {
+    PREVIEW_CACHE
+        .get()
+        .and_then(|m| m.lock().ok())
+        .and_then(|g| g.as_ref().map(|c| c.key))
+}
+
+/// Renders a single page of the compiled Typst document to SVG, caching the latest
+/// `PagedDocument` by serialized document + options hash so page stepping stays instant.
+pub fn render_page_preview_svg(
+    doc: &ScriptDocument,
+    page_index: usize,
+    opts: PdfExportOptions,
+) -> Result<PagePreviewSvg, CodecError> {
+    let key = preview_cache_key(doc, &opts);
+    let cache = PREVIEW_CACHE.get_or_init(|| Mutex::new(None));
+
+    let cached_hit = {
+        let guard = cache
+            .lock()
+            .map_err(|_| CodecError::Pdf("preview cache lock poisoned".into()))?;
+        guard
+            .as_ref()
+            .filter(|entry| entry.key == key)
+            .map(|entry| render_svg_from_compiled(&entry.doc, page_index))
+    };
+
+    if let Some(res) = cached_hit {
+        return res;
+    }
+
+    let compiled = compile_typst_document(doc, &opts)?;
+    let rendered = render_svg_from_compiled(&compiled, page_index)?;
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(CachedCompiledDoc { key, doc: compiled });
+    }
+
+    Ok(rendered)
+}
+
+fn render_svg_from_compiled(
+    compiled: &PagedDocument,
+    page_index: usize,
+) -> Result<PagePreviewSvg, CodecError> {
+    let pages = compiled.pages();
+    if pages.is_empty() {
+        return Err(CodecError::Pdf("compiled document has zero pages".into()));
+    }
+    let idx = page_index.min(pages.len() - 1);
+    let page = &pages[idx];
+    let svg = typst_svg::svg(page, &typst_svg::SvgOptions::default());
+    let width_pt = page.frame.width().to_pt();
+    let height_pt = page.frame.height().to_pt();
+    Ok(PagePreviewSvg {
+        page_index: idx,
+        total_pages: pages.len(),
+        width_pt,
+        height_pt,
+        svg,
+    })
+}
+
 pub fn export_pdf_with_options(
     doc: &ScriptDocument,
     opts: PdfExportOptions,
@@ -957,5 +1051,54 @@ mod tests {
                 live.total_pages
             );
         }
+    }
+
+    #[test]
+    fn render_page_preview_svg_renders_clamps_and_caches() {
+        let mut doc = base_doc(LayoutStyle::FinalDraftRtlBlock, PaperSize::A4, "vazirmatn");
+        let mut blocks = Vec::new();
+        for i in 0..32 {
+            if i % 8 == 0 {
+                blocks.push(blk(
+                    &format!("ps{i}"),
+                    ElementKind::SceneHeading,
+                    &format!("داخلی. اتاق {i} - روز"),
+                ));
+            }
+            blocks.push(blk(
+                &format!("pa{i}"),
+                ElementKind::Action,
+                "سارا آرام به سمت پنجره می‌رود و به خیابان بارانی نگاه می‌کند.",
+            ));
+            blocks.push(blk(&format!("pc{i}"), ElementKind::Character, "سارا"));
+            blocks.push(blk(
+                &format!("pd{i}"),
+                ElementKind::Dialogue,
+                "اگر همین حالا حرکت نکنیم همه چیز از دست می‌رود و فرصتی باقی نمی‌ماند.",
+            ));
+        }
+        doc.blocks = blocks;
+
+        let opts = PdfExportOptions {
+            include_title_page: false,
+            include_scene_numbers: true,
+            ..Default::default()
+        };
+        let p0 = render_page_preview_svg(&doc, 0, opts.clone()).expect("render page 0");
+        assert_eq!(p0.page_index, 0);
+        assert!(p0.total_pages >= 2);
+        assert!(p0.svg.contains("<svg") && p0.svg.contains("</svg>"));
+        assert!((p0.width_pt - 595.28).abs() < 1.5);
+        assert!((p0.height_pt - 841.89).abs() < 1.5);
+
+        let key_after_p0 = cached_preview_key().expect("cache populated");
+        let p1 = render_page_preview_svg(&doc, 1, opts.clone()).expect("render page 1 cached");
+        assert_eq!(p1.page_index, 1);
+        assert_eq!(p1.total_pages, p0.total_pages);
+        assert_eq!(cached_preview_key(), Some(key_after_p0));
+
+        let clamped = render_page_preview_svg(&doc, 999, opts).expect("clamp page index");
+        assert_eq!(clamped.page_index, p0.total_pages - 1);
+        assert!(clamped.svg.contains("<svg"));
     }
 }

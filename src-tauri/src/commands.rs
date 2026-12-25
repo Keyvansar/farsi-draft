@@ -15,10 +15,14 @@ use farsi_draft_core::codecs::fdx::{export_fdx, import_fdx};
 use farsi_draft_core::codecs::fountain::{export_fountain, import_fountain};
 use farsi_draft_core::codecs::markdown::{export_markdown, import_markdown};
 use farsi_draft_core::codecs::pdf_typst::{
-    export_batch_watermarked_pdfs, export_pdf_with_options, PdfExportOptions,
+    export_batch_watermarked_pdfs, export_pdf_with_options, render_page_preview_svg as core_render_page_preview_svg,
+    PagePreviewSvg, PdfExportOptions,
 };
 use farsi_draft_core::diff::{diff_blocks, DiffReport};
-use farsi_draft_core::fonts::{list_available_fonts, FontCatalogEntry};
+use farsi_draft_core::fonts::{
+    list_available_fonts, validate_template_fonts as core_validate_template_fonts,
+    FontCatalogEntry, FontDiagnostics,
+};
 use farsi_draft_core::model::{
     blank_document, default_template_id_for_layout, new_id, starter_screenplay, starter_stage_play,
     BeatCard, ContinuationConfig, DialogueLayout, ElementKind, LayoutPreset, LayoutStyle,
@@ -829,6 +833,23 @@ impl ProjectSession {
     pub fn reset_app_settings(&mut self) -> Result<AppSettings, String> {
         self.update_app_settings(AppSettings::default())
     }
+
+    pub fn validate_template_fonts(
+        &self,
+        template: Option<TemplateDefinition>,
+    ) -> FontDiagnostics {
+        let tpl = template.unwrap_or_else(|| self.document.effective_template());
+        core_validate_template_fonts(&tpl)
+    }
+
+    pub fn render_page_preview_svg(
+        &self,
+        page_index: usize,
+        options: Option<PdfExportOptions>,
+    ) -> Result<PagePreviewSvg, String> {
+        core_render_page_preview_svg(&self.document, page_index, options.unwrap_or_default())
+            .map_err(|e| e.to_string())
+    }
 }
 
 impl Default for ProjectSession {
@@ -1117,6 +1138,23 @@ pub fn restore_recovery(
 #[tauri::command(rename_all = "snake_case")]
 pub fn discard_recovery(state: State<'_, Mutex<ProjectSession>>) -> Result<(), String> {
     lock_session(&state)?.discard_recovery()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn validate_template_fonts(
+    state: State<'_, Mutex<ProjectSession>>,
+    template: Option<TemplateDefinition>,
+) -> Result<FontDiagnostics, String> {
+    Ok(lock_session(&state)?.validate_template_fonts(template))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn render_page_preview_svg(
+    state: State<'_, Mutex<ProjectSession>>,
+    page_index: usize,
+    options: Option<PdfExportOptions>,
+) -> Result<PagePreviewSvg, String> {
+    lock_session(&state)?.render_page_preview_svg(page_index, options)
 }
 
 #[cfg(test)]
@@ -1541,5 +1579,27 @@ mod tests {
 
         let _ = std::fs::remove_file(&saved_fdrst);
         let _ = std::fs::remove_dir_all(&rec_dir);
+    }
+
+    #[test]
+    fn validate_template_fonts_and_preview_svg_work_through_session() {
+        let session = ProjectSession::new();
+        let bundled_diag = session.validate_template_fonts(None);
+        assert!(bundled_diag.all_available);
+
+        let mut missing_tpl = session.document.effective_template();
+        missing_tpl.default_font_family = "__MissingFontV09__".into();
+        let missing_diag = session.validate_template_fonts(Some(missing_tpl));
+        assert!(!missing_diag.all_available);
+        assert!(missing_diag
+            .missing_fonts
+            .iter()
+            .any(|m| m.family == "__MissingFontV09__"));
+
+        let preview = session
+            .render_page_preview_svg(0, None)
+            .expect("svg preview from session");
+        assert!(preview.total_pages >= 1);
+        assert!(preview.svg.contains("<svg"));
     }
 }

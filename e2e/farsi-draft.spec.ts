@@ -711,3 +711,56 @@ test("Crash recovery banner restores unsaved draft and passes WCAG 2.2 AA", asyn
   );
 });
 
+test("v0.9.0 font diagnostics, print preview tab, multi-page headers, and Letter analytics pass WCAG 2.2 AA", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("farsi-draft:tutorial-seen:v1", "1");
+  });
+  await page.goto("/");
+  await expect(page.locator(".script-prosemirror")).toBeVisible();
+
+  // Switch paper size to Letter and verify dynamic analytics label.
+  const paperSelect = page.locator("select.tool-select--paper");
+  await expect(paperSelect).toBeVisible();
+  await paperSelect.selectOption("letter");
+  await page.getByRole("button", { name: "آمار و تحلیل" }).click();
+  const analyticsDialog = page.locator("dialog", { hasText: "آمار و تحلیل متن" });
+  await expect(analyticsDialog).toBeVisible();
+  await expect(analyticsDialog).toContainText("حجم صفحه (Letter)");
+  await analyticsDialog.getByRole("button", { name: "بستن" }).first().click();
+
+  // Select Moscow Stage Play (uses B Lotus), then verify font diagnostics banner in SettingsModal Page tab.
+  await page.getByLabel("قالب‌ها", { exact: true }).selectOption("moscow_stage_play");
+  await page.getByRole("button", { name: "تنظیمات و قالب‌ها" }).click();
+  const settingsDialog = page.locator("dialog");
+  await expect(settingsDialog).toBeVisible();
+  await settingsDialog.getByRole("tab", { name: /صفحه/ }).click();
+  await expect(settingsDialog.locator(".font-diagnostics-banner")).toBeVisible();
+  await expect(settingsDialog.locator(".font-diagnostics-banner")).toContainText("B Lotus");
+  await settingsDialog.getByRole("button", { name: "بستن" }).first().click();
+
+  // Verify font diagnostics banner in ExportModal too.
+  await page.getByRole("button", { name: "خروجی / وارد کردن" }).click();
+  const exportDialog = page.locator("dialog", { hasText: "قالب خروجی" });
+  await expect(exportDialog.locator(".font-diagnostics-banner")).toBeVisible();
+  await expect(exportDialog.locator(".font-diagnostics-banner")).toContainText("B Lotus");
+  await exportDialog.getByRole("button", { name: "بستن" }).first().click();
+
+  // Verify Page 1 running header in paginated view.
+  await expect(page.locator(".sheet-running-header").first()).toBeVisible();
+
+  // Open Studio Inspector -> Print Preview tab and confirm safe blob SVG <img> renders.
+  await page.getByRole("button", { name: "پنل جزئیات" }).click();
+  const inspector = page.locator(".studio-inspector");
+  await expect(inspector).toBeVisible();
+  await inspector.getByRole("tab", { name: "پیش‌نمایش" }).click();
+  const previewImg = inspector.locator("img.inspector-preview-img");
+  await expect(previewImg).toBeVisible();
+  const src = await previewImg.getAttribute("src");
+  expect(src).toMatch(/^blob:/);
+
+  const axe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([]);
+});
+

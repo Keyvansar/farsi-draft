@@ -93,7 +93,9 @@ export function AnalyticsModal({
                 </strong>
               </div>
               <div className="kpi-card">
-                <span className="kpi-label">{t.formattedPages}</span>
+                <span className="kpi-label">
+                  {t.formattedPages(analytics.paper_size)}
+                </span>
                 <strong className="kpi-value">
                   {locale === "fa"
                     ? analytics.formatted_page_eighths_fa

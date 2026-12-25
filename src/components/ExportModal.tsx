@@ -8,6 +8,7 @@ import {
 } from "../ipc/studioTools";
 import type {
   ExportFormat,
+  FontDiagnostics,
   ImportFormat,
   ProjectStateDto,
   ScriptDocument,
@@ -68,6 +69,7 @@ export function ExportModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ path: string; byte_len: number } | null>(null);
+  const [fontDiagnostics, setFontDiagnostics] = useState<FontDiagnostics | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const batchRecipients = parseBatchRecipients(batchRecipientsRaw);
@@ -79,6 +81,22 @@ export function ExportModal({
       setResult(null);
     }
   }, [open, doc.watermark_text]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    ipc
+      .validateTemplateFonts(activeTemplate ?? null)
+      .then((diag) => {
+        if (!cancelled) setFontDiagnostics(diag);
+      })
+      .catch(() => {
+        if (!cancelled) setFontDiagnostics(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeTemplate]);
 
   const handleExport = async () => {
     setError(null);
@@ -466,6 +484,24 @@ export function ExportModal({
                 </span>
               )}
             </div>
+
+            {fontDiagnostics && !fontDiagnostics.all_available && (
+              <div className="font-diagnostics-banner" role="status">
+                <strong className="font-diagnostics-title">{t.fontDiagnosticsTitle}</strong>
+                <div className="font-diagnostics-list">
+                  {fontDiagnostics.missing_fonts.map((item) => (
+                    <span
+                      key={`${item.role}:${item.family}`}
+                      className="font-diagnostics-chip"
+                    >
+                      <bdi>{item.family}</bdi>{" "}
+                      {locale === "fa" ? "←" : "→"}{" "}
+                      <bdi>{item.fallback}</bdi>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="export-web-actions">
               <button

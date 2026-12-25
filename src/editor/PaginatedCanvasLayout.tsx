@@ -2,20 +2,36 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { EditorState } from "@tiptap/pm/state";
-import type { PaginationMap } from "../ipc/types";
+import type { PaginationMap, RevisionColorId } from "../ipc/types";
 import type { Locale } from "../i18n/messages";
-import { formatNumber } from "../i18n/messages";
+import { toPersianDigits } from "../i18n/messages";
+
+export interface PageRunningHeaderMeta {
+  title: string;
+  draftDate: string | null;
+  revisionName: string | null;
+  revisionColor: RevisionColorId | null;
+  pageNumberStyle: "persian" | "latin";
+}
 
 export interface PaginationOverlayMeta {
   pagination: PaginationMap;
   paginatedMode: boolean;
   locale: Locale;
+  runningHeader?: PageRunningHeaderMeta;
 }
 
 export const paginationPluginKey = new PluginKey<{
   meta: PaginationOverlayMeta;
   decorations: DecorationSet;
 }>("paginationWidgets");
+
+function formatSheetPageNumber(
+  num: number,
+  style: "persian" | "latin"
+): string {
+  return style === "persian" ? toPersianDigits(String(num)) : String(num);
+}
 
 function buildPaginationDecorations(
   doc: EditorState["doc"],
@@ -33,6 +49,8 @@ function buildPaginationDecorations(
 
   const decorations: Decoration[] = [];
   const emittedBreakPages = new Set<number>();
+  const rh = meta.runningHeader;
+  const pageNumStyle = rh?.pageNumberStyle ?? (meta.locale === "fa" ? "persian" : "latin");
 
   for (let pIdx = 0; pIdx < meta.pagination.pages.length; pIdx += 1) {
     const page = meta.pagination.pages[pIdx];
@@ -41,22 +59,71 @@ function buildPaginationDecorations(
       const anchor = blockPosById.get(firstItem.block_id);
       if (anchor && !emittedBreakPages.has(page.page_number)) {
         emittedBreakPages.add(page.page_number);
-        const pageNumText = formatNumber(page.page_number, meta.locale);
+        const pageNumText = formatSheetPageNumber(page.page_number, pageNumStyle);
+        const totalText = formatSheetPageNumber(meta.pagination.total_pages, pageNumStyle);
         const labelText =
-          meta.locale === "fa" ? `صفحه ${pageNumText}` : `Page ${pageNumText}`;
+          meta.locale === "fa"
+            ? `صفحه ${pageNumText} از ${totalText}`
+            : `Page ${pageNumText} of ${totalText}`;
         decorations.push(
           Decoration.widget(
             anchor.start,
             () => {
-              const divider = document.createElement("div");
-              divider.className = "page-break-widget";
-              divider.setAttribute("contenteditable", "false");
-              divider.setAttribute("aria-hidden", "true");
+              const sheetBreak = document.createElement("div");
+              sheetBreak.className = "page-sheet-break";
+              sheetBreak.setAttribute("contenteditable", "false");
+              sheetBreak.setAttribute("aria-hidden", "true");
+              sheetBreak.setAttribute("data-page-number", String(page.page_number));
+              if (rh?.revisionColor) {
+                sheetBreak.setAttribute("data-revision-color", rh.revisionColor);
+              }
+
+              const bottomEdge = document.createElement("div");
+              bottomEdge.className = "page-sheet-break__bottom-edge";
+
+              const gutter = document.createElement("div");
+              gutter.className = "page-sheet-break__gutter";
+
+              const topHeader = document.createElement("div");
+              topHeader.className = "page-sheet-break__top-header sheet-running-header";
+
+              const lead = document.createElement("div");
+              lead.className = "sheet-running-header__lead";
+              const titleEl = document.createElement("span");
+              titleEl.className = "sheet-running-header__title";
+              titleEl.textContent =
+                rh?.title?.trim() || (meta.locale === "fa" ? "بدون عنوان" : "Untitled");
+              lead.appendChild(titleEl);
+
+              if (rh?.draftDate?.trim()) {
+                const dateEl = document.createElement("span");
+                dateEl.className = "sheet-running-header__date";
+                dateEl.textContent = rh.draftDate.trim();
+                lead.appendChild(dateEl);
+              }
+
+              const metaGroup = document.createElement("div");
+              metaGroup.className = "sheet-running-header__meta";
+              if (rh?.revisionName && rh.revisionColor) {
+                const revPill = document.createElement("span");
+                revPill.className = "revision-header-pill";
+                revPill.setAttribute("data-revision-color", rh.revisionColor);
+                revPill.textContent = rh.revisionName;
+                metaGroup.appendChild(revPill);
+              }
+
               const badge = document.createElement("span");
-              badge.className = "page-break-badge";
+              badge.className = "sheet-running-header__page";
               badge.textContent = labelText;
-              divider.appendChild(badge);
-              return divider;
+              metaGroup.appendChild(badge);
+
+              topHeader.appendChild(lead);
+              topHeader.appendChild(metaGroup);
+
+              sheetBreak.appendChild(bottomEdge);
+              sheetBreak.appendChild(gutter);
+              sheetBreak.appendChild(topHeader);
+              return sheetBreak;
             },
             { side: -1, ignoreSelection: true }
           )

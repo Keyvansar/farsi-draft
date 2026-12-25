@@ -771,12 +771,35 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
         }
     }
 
-    tx.execute("DELETE FROM beat_cards", [])?;
+    // Incremental beat_cards upsert: update/insert changed positions and prune only trailing rows.
+    let beat_count = doc.beats.len() as i64;
+    tx.execute(
+        "DELETE FROM beat_cards WHERE position >= ?1",
+        params![beat_count],
+    )?;
     {
         let mut stmt = tx.prepare(
             "INSERT INTO beat_cards (
                  position, id, title, body, act_lane, x, y, color, linked_scene_id
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(position) DO UPDATE SET
+                 id = excluded.id,
+                 title = excluded.title,
+                 body = excluded.body,
+                 act_lane = excluded.act_lane,
+                 x = excluded.x,
+                 y = excluded.y,
+                 color = excluded.color,
+                 linked_scene_id = excluded.linked_scene_id
+             WHERE
+                 beat_cards.id IS NOT excluded.id OR
+                 beat_cards.title IS NOT excluded.title OR
+                 beat_cards.body IS NOT excluded.body OR
+                 beat_cards.act_lane IS NOT excluded.act_lane OR
+                 beat_cards.x IS NOT excluded.x OR
+                 beat_cards.y IS NOT excluded.y OR
+                 beat_cards.color IS NOT excluded.color OR
+                 beat_cards.linked_scene_id IS NOT excluded.linked_scene_id",
         )?;
         for (pos, beat) in doc.beats.iter().enumerate() {
             stmt.execute(params![
@@ -793,11 +816,22 @@ fn save_document_in_tx(tx: &Transaction<'_>, doc: &ScriptDocument) -> Result<(),
         }
     }
 
-    tx.execute("DELETE FROM smart_type_entries", [])?;
+    // Incremental smart_type_entries upsert: update/insert changed positions and prune only trailing rows.
+    let smart_count = doc.custom_smart_type.len() as i64;
+    tx.execute(
+        "DELETE FROM smart_type_entries WHERE position >= ?1",
+        params![smart_count],
+    )?;
     {
         let mut stmt = tx.prepare(
             "INSERT INTO smart_type_entries (position, category, value)
-             VALUES (?1, ?2, ?3)",
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(position) DO UPDATE SET
+                 category = excluded.category,
+                 value = excluded.value
+             WHERE
+                 smart_type_entries.category IS NOT excluded.category OR
+                 smart_type_entries.value IS NOT excluded.value",
         )?;
         for (pos, (category, value)) in doc.custom_smart_type.iter().enumerate() {
             stmt.execute(params![pos as i64, category, value])?;
@@ -1622,5 +1656,74 @@ mod tests {
         rec.clear_all().expect("clear recovery");
         assert!(rec.latest_checkpoint().expect("latest after clear").is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn incremental_upserts_skip_unchanged_rows_and_prune_shrinking_tables() {
+        let mut doc = crate::model::blank_document(
+            ScriptMode::Screenplay,
+            LayoutStyle::FinalDraftRtlBlock,
+        );
+        doc.blocks = (0..500)
+            .map(|i| ScriptBlock {
+                id: format!("b{i}"),
+                kind: if i % 5 == 0 {
+                    ElementKind::SceneHeading
+                } else {
+                    ElementKind::Action
+                },
+                text: format!("متن بلوک شماره {i}"),
+                ..Default::default()
+            })
+            .collect();
+        doc.beats = (0..10)
+            .map(|i| BeatCard {
+                id: format!("bt{i}"),
+                title: format!("ضرب {i}"),
+                body: "شرح".into(),
+                act_lane: (i % 3) as u8,
+                x: i as f32 * 10.0,
+                y: 20.0,
+                color: "brass".into(),
+                linked_scene_id: None,
+            })
+            .collect();
+        doc.custom_smart_type = (0..12)
+            .map(|i| ("character".into(), format!("شخصیت {i}")))
+            .collect();
+
+        let mut store = ProjectStore::open_in_memory().expect("open");
+        store.save_document(&doc).expect("initial save");
+
+        let before_noop: i64 = store
+            .conn
+            .query_row("SELECT total_changes()", [], |r| r.get(0))
+            .unwrap();
+        store.save_document(&doc).expect("unchanged save");
+        let after_noop: i64 = store
+            .conn
+            .query_row("SELECT total_changes()", [], |r| r.get(0))
+            .unwrap();
+        // Only project_meta.updated_at_utc should touch a row.
+        assert_eq!(after_noop - before_noop, 1);
+
+        doc.blocks[250].text = "متن ویرایش‌شده".into();
+        let before_one: i64 = store
+            .conn
+            .query_row("SELECT total_changes()", [], |r| r.get(0))
+            .unwrap();
+        store.save_document(&doc).expect("one-block edit save");
+        let after_one: i64 = store
+            .conn
+            .query_row("SELECT total_changes()", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(after_one - before_one, 2);
+
+        doc.blocks.truncate(20);
+        doc.beats.truncate(3);
+        doc.custom_smart_type.truncate(4);
+        store.save_document(&doc).expect("shrink save");
+        let loaded = store.load_document().expect("load shrunk");
+        assert_eq!(loaded, doc);
     }
 }

@@ -34,11 +34,14 @@ import type {
   DocumentMetaPatch,
   ExportResultDto,
   FontCatalogEntry,
+  FontDiagnosticItem,
+  FontDiagnostics,
   HygieneReport,
   HygieneResponseDto,
   LayoutPreset,
   LayoutStyle,
   LocationStat,
+  PagePreviewSvg,
   PageSlice,
   PaginationMap,
   PaperSize,
@@ -745,6 +748,7 @@ export function computeAnalyticsLocal(
     .sort((a, b) => b.scene_count - a.scene_count);
 
   return {
+    paper_size: doc.paper_size,
     total_seconds: totalSeconds,
     formatted_duration_latin: dur.latin,
     formatted_duration_fa: dur.fa,
@@ -1436,4 +1440,188 @@ export const browserFallback = {
   discardRecovery: async (): Promise<void> => {
     localStorage.removeItem(STORAGE_RECOVERY_KEY);
   },
+  validateTemplateFonts: async (
+    template?: TemplateDefinition | null
+  ): Promise<FontDiagnostics> => {
+    const session = getSession();
+    const tpl = template ?? resolveEffectiveTemplate(session.doc, session.listTemplates());
+    return validateTemplateFontsLocal(tpl);
+  },
+  renderPagePreviewSvg: async (
+    pageIndex: number,
+    options?: PdfExportOptions | null
+  ): Promise<PagePreviewSvg> => {
+    const session = getSession();
+    return renderPagePreviewSvgLocal(session.doc, pageIndex, options ?? null, session.listTemplates());
+  },
 };
+
+function normalizeFontFuzzy(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[\s\-_]+/g, "")
+    .trim();
+}
+
+function validateTemplateFontsLocal(tpl: TemplateDefinition): FontDiagnostics {
+  const bundled = BROWSER_FONT_CATALOG.filter((f) => f.is_bundled);
+  const availableExact = new Set(bundled.map((f) => f.family.toLowerCase()));
+  const availableFuzzy = new Set(bundled.map((f) => normalizeFontFuzzy(f.family)));
+  const classicHints = ["lotus", "nazanin", "zar", "mitra", "roya", "parastoo", "serif"];
+  const seen = new Set<string>();
+  const checked_families: string[] = [];
+  const missing_fonts: FontDiagnosticItem[] = [];
+
+  const check = (raw: string | null | undefined, role: "persian" | "latin") => {
+    const trimmed = (raw ?? "").trim();
+    if (!trimmed) return;
+    const key = `${role}:${trimmed.toLowerCase()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (!checked_families.some((f) => f.toLowerCase() === trimmed.toLowerCase())) {
+      checked_families.push(trimmed);
+    }
+    const fuzzy = normalizeFontFuzzy(trimmed);
+    const found =
+      availableExact.has(trimmed.toLowerCase()) ||
+      (fuzzy.length > 0 && availableFuzzy.has(fuzzy));
+    if (!found) {
+      const fallback =
+        role === "latin"
+          ? "IBM Plex Sans"
+          : classicHints.some((h) => fuzzy.includes(h))
+          ? "Parastoo"
+          : "Vazirmatn";
+      missing_fonts.push({ family: trimmed, role, fallback });
+    }
+  };
+
+  check(tpl.default_font_family, "persian");
+  check(tpl.default_latin_font_family, "latin");
+  for (const spec of [
+    tpl.act_heading,
+    tpl.scene_heading,
+    tpl.action,
+    tpl.character,
+    tpl.parenthetical,
+    tpl.inline_parenthetical,
+    tpl.dialogue,
+    tpl.stage_direction,
+    tpl.transition,
+    tpl.shot,
+  ]) {
+    check(spec.font_family, "persian");
+    check(spec.latin_font_family, "latin");
+  }
+
+  return {
+    checked_families,
+    missing_fonts,
+    all_available: missing_fonts.length === 0,
+  };
+}
+
+function escapeXmlText(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function renderPagePreviewSvgLocal(
+  doc: ScriptDocument,
+  pageIndex: number,
+  options: PdfExportOptions | null,
+  allTemplates: TemplateDefinition[]
+): PagePreviewSvg {
+  const tpl = resolveEffectiveTemplate(doc, allTemplates);
+  const pagination = paginateDocumentLocal(doc, allTemplates);
+  const width_pt = Math.round(tpl.page_width_mm * 2.83465 * 100) / 100;
+  const height_pt = Math.round(tpl.page_height_mm * 2.83465 * 100) / 100;
+  const includeTitle = options?.include_title_page ?? true;
+  const hasTitlePage =
+    includeTitle &&
+    Boolean(doc.title_page.title.trim() || doc.title_page.author.trim());
+  const contentPages = Math.max(1, pagination.pages.length);
+  const total_pages = contentPages + (hasTitlePage ? 1 : 0);
+  const clamped = Math.max(0, Math.min(pageIndex, total_pages - 1));
+  const isRtl = (doc.script_direction ?? tpl.default_direction) === "rtl";
+  const textAnchor = isRtl ? "end" : "start";
+  const marginX = tpl.margin_inline_start_mm * 2.83465;
+  const marginEndX = width_pt - tpl.margin_inline_end_mm * 2.83465;
+  const anchorX = isRtl ? marginEndX : marginX;
+  const pageDir = isRtl ? "rtl" : "ltr";
+
+  const lines: string[] = [];
+  if (hasTitlePage && clamped === 0) {
+    const title = escapeXmlText(doc.title_page.title || "بدون عنوان");
+    const author = escapeXmlText(doc.title_page.author || "");
+    const draftDate = escapeXmlText(doc.title_page.draft_date || "");
+    lines.push(
+      `<text x="${width_pt / 2}" y="${height_pt * 0.42}" font-family="Vazirmatn, sans-serif" font-size="22" font-weight="700" text-anchor="middle" direction="${pageDir}" fill="#1f1b18">${title}</text>`
+    );
+    if (author) {
+      lines.push(
+        `<text x="${width_pt / 2}" y="${height_pt * 0.49}" font-family="Vazirmatn, sans-serif" font-size="13" text-anchor="middle" direction="${pageDir}" fill="#5b534c">${author}</text>`
+      );
+    }
+    if (draftDate) {
+      lines.push(
+        `<text x="${width_pt / 2}" y="${height_pt * 0.85}" font-family="Vazirmatn, sans-serif" font-size="11" text-anchor="middle" direction="${pageDir}" fill="#5b534c">${draftDate}</text>`
+      );
+    }
+  } else {
+    const contentIdx = hasTitlePage ? clamped - 1 : clamped;
+    const slice = pagination.pages[contentIdx] ?? pagination.pages[0];
+    const displayPageNum = hasTitlePage ? clamped : clamped + 1;
+    const headerNum = escapeXmlText(
+      isRtl ? toPersianDigits(String(displayPageNum)) : String(displayPageNum)
+    );
+    const headerTitle = escapeXmlText((doc.title_page.title || "").slice(0, 48));
+    lines.push(
+      `<text x="${marginX}" y="42" font-family="Vazirmatn, sans-serif" font-size="9.5" text-anchor="start" fill="#6b6259">${headerNum}.</text>`
+    );
+    if (headerTitle) {
+      lines.push(
+        `<text x="${marginEndX}" y="42" font-family="Vazirmatn, sans-serif" font-size="9.5" text-anchor="end" direction="${pageDir}" fill="#6b6259">${headerTitle}</text>`
+      );
+    }
+    lines.push(
+      `<line x1="${marginX}" y1="50" x2="${marginEndX}" y2="50" stroke="#d8cfc4" stroke-width="0.75" />`
+    );
+
+    let y = tpl.margin_top_mm * 2.83465 + 10;
+    const maxY = height_pt - tpl.margin_bottom_mm * 2.83465;
+    for (const item of slice?.items ?? []) {
+      if (y > maxY) break;
+      const clean = escapeXmlText(item.text.replace(/\s+/g, " ").trim().slice(0, 72));
+      if (!clean) {
+        y += 14;
+        continue;
+      }
+      const isHeading = item.kind === "scene_heading" || item.kind === "act_heading";
+      const isChar = item.kind === "character";
+      const isMarker = item.is_more_marker || item.is_continuation_header;
+      const fontSize = isHeading ? 12 : isMarker ? 9.5 : 10.5;
+      const weight = isHeading || isChar ? "700" : "400";
+      const fill = isMarker ? "#6b6259" : "#1f1b18";
+      const x = isChar || isMarker ? width_pt / 2 : anchorX;
+      const anchor = isChar || isMarker ? "middle" : textAnchor;
+      lines.push(
+        `<text x="${x}" y="${y}" font-family="Vazirmatn, sans-serif" font-size="${fontSize}" font-weight="${weight}" text-anchor="${anchor}" direction="${pageDir}" fill="${fill}">${clean}</text>`
+      );
+      y += Math.max(15, item.line_count * 14);
+    }
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width_pt} ${height_pt}" width="${width_pt}" height="${height_pt}"><rect x="0" y="0" width="${width_pt}" height="${height_pt}" fill="#fdfbf7" />${lines.join("")}</svg>`;
+  return {
+    page_index: clamped,
+    total_pages,
+    width_pt,
+    height_pt,
+    svg,
+  };
+}

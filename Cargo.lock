@@ -1109,7 +1109,7 @@ dependencies = [
 
 [[package]]
 name = "farsi-draft"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "farsi-draft-core",
  "serde",
@@ -1121,7 +1121,7 @@ dependencies = [
 
 [[package]]
 name = "farsi-draft-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "quick-xml 0.37.5",
@@ -1134,6 +1134,7 @@ dependencies = [
  "typst",
  "typst-layout",
  "typst-pdf",
+ "typst-svg",
  "unicode-normalization",
  "uuid",
  "zip",
