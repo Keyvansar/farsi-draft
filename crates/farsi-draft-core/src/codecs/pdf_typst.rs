@@ -4,7 +4,7 @@
 //! All untrusted document strings pass strictly via typed `sys.inputs` dictionaries so Typst
 //! renders them as literal text content without ever evaluating markup interpolation.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use chrono::{Datelike, FixedOffset, Utc};
@@ -18,24 +18,15 @@ use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
 
 use crate::codecs::CodecError;
-use crate::fonts::load_font_files_for_families;
+use crate::fonts::{load_font_files_for_families, BUNDLED_FONT_BLOBS};
 use crate::model::{
     ElementKind, ElementStyleSpec, InlineMark, ScriptBlock, ScriptDirection, ScriptDocument,
     TemplateDefinition, TextSpan,
 };
-use crate::pagination::paginate_document;
 use crate::persian::to_persian_digits;
+use crate::smart_type::strip_character_extension;
 
 const SCRIPT_TEMPLATE: &str = include_str!("../../templates/script.typ");
-
-const BUNDLED_FONT_BLOBS: [&[u8]; 6] = [
-    include_bytes!("../../../../assets/fonts/ttf/Vazirmatn-Regular.ttf"),
-    include_bytes!("../../../../assets/fonts/ttf/Vazirmatn-Bold.ttf"),
-    include_bytes!("../../../../assets/fonts/ttf/Parastoo.ttf"),
-    include_bytes!("../../../../assets/fonts/ttf/Parastoo-Bold.ttf"),
-    include_bytes!("../../../../assets/fonts/ttf/IBMPlexSans-Regular.ttf"),
-    include_bytes!("../../../../assets/fonts/ttf/IBMPlexSans-Bold.ttf"),
-];
 
 static BUNDLED_FONTS: OnceLock<Vec<Font>> = OnceLock::new();
 
@@ -345,32 +336,13 @@ pub fn export_pdf(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
     export_pdf_with_options(doc, PdfExportOptions::default())
 }
 
-pub fn export_pdf_with_options(
+pub(crate) fn compile_typst_document(
     doc: &ScriptDocument,
-    opts: PdfExportOptions,
-) -> Result<Vec<u8>, CodecError> {
+    opts: &PdfExportOptions,
+) -> Result<PagedDocument, CodecError> {
     let tpl = doc.effective_template();
-    let ghost_beat_ids: HashSet<&str> = doc
-        .blocks
-        .iter()
-        .filter(|b| b.kind == ElementKind::GhostBeat)
-        .map(|b| b.id.as_str())
-        .collect();
-
-    let pagination = if opts.include_ghost_beats && !ghost_beat_ids.is_empty() {
-        let mut printable = doc.clone();
-        for blk in &mut printable.blocks {
-            if blk.kind == ElementKind::GhostBeat {
-                blk.kind = ElementKind::StageDirection;
-            }
-        }
-        paginate_document(&printable)
-    } else {
-        paginate_document(doc)
-    };
-
-    let block_map: HashMap<&str, &ScriptBlock> =
-        doc.blocks.iter().map(|b| (b.id.as_str(), b)).collect();
+    let cont_cfg = doc.continuation_config.clone().unwrap_or_default();
+    let (_, contd_label) = doc.continuation_labels();
 
     let has_title_page = opts.include_title_page
         && (!doc.title_page.title.trim().is_empty()
@@ -386,78 +358,87 @@ pub fn export_pdf_with_options(
                 .as_deref()
                 .is_some_and(|s| !s.trim().is_empty()));
 
-    let mut pages_val = Vec::with_capacity(pagination.pages.len());
-    for page in &pagination.pages {
-        let mut items_val = Vec::with_capacity(page.items.len());
-        for item in &page.items {
-            let source = block_map.get(item.block_id.as_str()).copied();
-            let effective_kind = if opts.include_ghost_beats
-                && ghost_beat_ids.contains(item.block_id.as_str())
-            {
-                ElementKind::GhostBeat
-            } else {
-                item.kind
-            };
-            let dir = match source {
-                Some(b) => doc.resolve_block_dir(b, &tpl).as_str(),
-                None => doc.script_direction.as_str(),
-            };
-            let scene_number = if opts.include_scene_numbers
-                && effective_kind == ElementKind::SceneHeading
-            {
-                source
-                    .and_then(|b| b.scene_number.as_deref())
-                    .map(to_persian_digits)
+    let mut items_val = Vec::with_capacity(doc.blocks.len());
+    let mut last_speaker_in_scene: Option<String> = None;
+    let mut had_intervening_action = false;
+
+    for block in &doc.blocks {
+        if block.omitted {
+            continue;
+        }
+        if block.kind == ElementKind::GhostBeat && !opts.include_ghost_beats {
+            continue;
+        }
+
+        let effective_kind = block.kind;
+        let mut text = block.text.clone();
+        let mut spans_override = block.spans.as_deref();
+
+        match effective_kind {
+            ElementKind::SceneHeading | ElementKind::ActHeading | ElementKind::Transition => {
+                last_speaker_in_scene = None;
+                had_intervening_action = false;
+            }
+            ElementKind::Action | ElementKind::StageDirection | ElementKind::Shot => {
+                had_intervening_action = true;
+            }
+            ElementKind::Character => {
+                let stripped = strip_character_extension(&block.text);
+                if cont_cfg.auto_contd_after_action
+                    && had_intervening_action
+                    && !stripped.is_empty()
+                    && last_speaker_in_scene.as_deref() == Some(stripped.as_str())
+                    && !block.text.contains(&contd_label)
+                {
+                    text = format!("{} {contd_label}", block.text.trim_end());
+                    spans_override = None;
+                }
+                if !stripped.is_empty() {
+                    last_speaker_in_scene = Some(stripped);
+                }
+                had_intervening_action = false;
+            }
+            _ => {}
+        }
+
+        let dir = doc.resolve_block_dir(block, &tpl).as_str();
+        let scene_number =
+            if opts.include_scene_numbers && effective_kind == ElementKind::SceneHeading {
+                block
+                    .scene_number
+                    .as_deref()
+                    .map(|sn| match doc.script_direction {
+                        ScriptDirection::Rtl => to_persian_digits(sn),
+                        ScriptDirection::Ltr => sn.to_string(),
+                    })
                     .unwrap_or_default()
             } else {
                 String::new()
             };
-            let (dual_col_start, dual_col_end) = if effective_kind == ElementKind::DualDialogue {
-                if let Some(cols) = source.and_then(|b| b.dual_columns.as_deref()) {
-                    (
-                        map_dual_column(doc, &tpl, &cols.0),
-                        map_dual_column(doc, &tpl, &cols.1),
-                    )
-                } else {
-                    (Vec::new(), Vec::new())
-                }
+        let (dual_col_start, dual_col_end) = if effective_kind == ElementKind::DualDialogue {
+            if let Some(cols) = block.dual_columns.as_deref() {
+                (
+                    map_dual_column(doc, &tpl, &cols.0),
+                    map_dual_column(doc, &tpl, &cols.1),
+                )
             } else {
                 (Vec::new(), Vec::new())
-            };
-
-            let spans = if !item.is_continuation_header && !item.is_more_marker {
-                source
-                    .filter(|b| b.text == item.text)
-                    .and_then(|b| b.spans.as_deref())
-            } else {
-                None
-            };
-
-            let mut item_dict = Dict::new();
-            dict_insert(&mut item_dict, "kind", kind_key(effective_kind).to_string());
-            dict_insert(&mut item_dict, "text", item.text.clone());
-            dict_insert(&mut item_dict, "dir", dir.to_string());
-            dict_insert(&mut item_dict, "scene_number", scene_number);
-            dict_insert(
-                &mut item_dict,
-                "is_continuation_header",
-                item.is_continuation_header,
-            );
-            dict_insert(&mut item_dict, "is_more_marker", item.is_more_marker);
-            dict_insert(&mut item_dict, "spans", spans_to_values(spans));
-            dict_insert(&mut item_dict, "dual_col_start", dual_col_start);
-            dict_insert(&mut item_dict, "dual_col_end", dual_col_end);
-            items_val.push(item_dict.into_value());
-        }
-
-        let page_num_str = match doc.script_direction {
-            ScriptDirection::Rtl => to_persian_digits(&page.page_number.to_string()),
-            ScriptDirection::Ltr => page.page_number.to_string(),
+            }
+        } else {
+            (Vec::new(), Vec::new())
         };
-        let mut page_dict = Dict::new();
-        dict_insert(&mut page_dict, "page_num_fa", page_num_str);
-        dict_insert(&mut page_dict, "items", items_val);
-        pages_val.push(page_dict.into_value());
+
+        let mut item_dict = Dict::new();
+        dict_insert(&mut item_dict, "kind", kind_key(effective_kind).to_string());
+        dict_insert(&mut item_dict, "text", text);
+        dict_insert(&mut item_dict, "dir", dir.to_string());
+        dict_insert(&mut item_dict, "scene_number", scene_number);
+        dict_insert(&mut item_dict, "is_continuation_header", false);
+        dict_insert(&mut item_dict, "is_more_marker", false);
+        dict_insert(&mut item_dict, "spans", spans_to_values(spans_override));
+        dict_insert(&mut item_dict, "dual_col_start", dual_col_start);
+        dict_insert(&mut item_dict, "dual_col_end", dual_col_end);
+        items_val.push(item_dict.into_value());
     }
 
     let mut tp_dict = Dict::new();
@@ -561,21 +542,28 @@ pub fn export_pdf_with_options(
     );
     dict_insert(&mut inputs, "styles", styles_dict(&tpl));
     dict_insert(&mut inputs, "title_page", tp_dict);
-    dict_insert(&mut inputs, "pages", pages_val);
+    dict_insert(&mut inputs, "items", items_val);
 
     let extra_families = collect_system_families(&tpl);
     let world = FarsiDraftTypstWorld::new(inputs, &extra_families);
     let warned = typst::compile::<PagedDocument>(&world);
     typst::comemo::evict(0);
 
-    let compiled = warned.output.map_err(|diags| {
+    warned.output.map_err(|diags| {
         let msg = diags
             .iter()
             .map(|d| d.message.to_string())
             .collect::<Vec<_>>()
             .join("; ");
         CodecError::Pdf(msg)
-    })?;
+    })
+}
+
+pub fn export_pdf_with_options(
+    doc: &ScriptDocument,
+    opts: PdfExportOptions,
+) -> Result<Vec<u8>, CodecError> {
+    let compiled = compile_typst_document(doc, &opts)?;
 
     typst_pdf::pdf(&compiled, &typst_pdf::PdfOptions::default()).map_err(|diags| {
         let msg = diags
@@ -860,5 +848,114 @@ mod tests {
         assert_eq!(batch[0].0, "تهیه‌کننده");
         assert!(batch[0].1.starts_with(b"%PDF-1."));
         assert!(batch[1].1.starts_with(b"%PDF-1."));
+    }
+
+    #[test]
+    fn title_page_and_short_script_produce_exact_two_pages_no_orphan() {
+        let doc = base_doc(LayoutStyle::FinalDraftRtlBlock, PaperSize::A4, "vazirmatn");
+        let with_tp = compile_typst_document(&doc, &PdfExportOptions::default())
+            .expect("compile with title page");
+        assert_eq!(with_tp.pages().len(), 2, "expected title page + 1 script page");
+
+        let no_tp = compile_typst_document(
+            &doc,
+            &PdfExportOptions {
+                include_title_page: false,
+                ..Default::default()
+            },
+        )
+        .expect("compile without title page");
+        assert_eq!(no_tp.pages().len(), 1, "expected 1 script page");
+    }
+
+    #[test]
+    fn omitted_blocks_are_excluded_from_typst_pdf() {
+        let mut doc = base_doc(LayoutStyle::FinalDraftRtlBlock, PaperSize::A4, "vazirmatn");
+        let base_pages = compile_typst_document(
+            &doc,
+            &PdfExportOptions {
+                include_title_page: false,
+                ..Default::default()
+            },
+        )
+        .expect("base compile")
+        .pages()
+        .len();
+
+        let mut huge_omitted = blk(
+            "om_huge",
+            ElementKind::Action,
+            &"متن حذف شده بسیار طولانی که نباید در فایل خروجی چاپ شود. ".repeat(120),
+        );
+        huge_omitted.omitted = true;
+        doc.blocks.push(huge_omitted);
+
+        let after_pages = compile_typst_document(
+            &doc,
+            &PdfExportOptions {
+                include_title_page: false,
+                ..Default::default()
+            },
+        )
+        .expect("compile with omitted block")
+        .pages()
+        .len();
+        assert_eq!(after_pages, base_pages);
+    }
+
+    #[test]
+    fn multi_page_script_has_typst_pagination_parity() {
+        use crate::pagination::paginate_document;
+
+        for (style, font) in [
+            (LayoutStyle::FinalDraftRtlBlock, "vazirmatn"),
+            (LayoutStyle::IranianClassicInline, "parastoo"),
+        ] {
+            let mut blocks = Vec::new();
+            for i in 0..35 {
+                if i % 7 == 0 {
+                    blocks.push(blk(
+                        &format!("s{i}"),
+                        ElementKind::SceneHeading,
+                        &format!("داخلی. اتاق {i} - روز"),
+                    ));
+                }
+                blocks.push(blk(
+                    &format!("a{i}"),
+                    ElementKind::Action,
+                    "سارا آرام به سمت پنجره می‌رود و نگاهی به خیابان شلوغ بیرون می‌اندازد.",
+                ));
+                blocks.push(blk(&format!("c{i}"), ElementKind::Character, "سارا"));
+                blocks.push(blk(
+                    &format!("d{i}"),
+                    ElementKind::Dialogue,
+                    "دیگر نمی‌توانم اینجا بمانم؛ باید قبل از غروب آفتاب تصمیم نهایی را بگیرم و بروم.",
+                ));
+            }
+            let mut doc = base_doc(style, PaperSize::A4, font);
+            doc.blocks = blocks;
+
+            let compiled = compile_typst_document(
+                &doc,
+                &PdfExportOptions {
+                    include_title_page: false,
+                    ..Default::default()
+                },
+            )
+            .expect("compile multi-page parity doc");
+            let live = paginate_document(&doc);
+            let diff = (compiled.pages().len() as isize - live.total_pages as isize).abs();
+            assert!(
+                compiled.pages().len() >= 2,
+                "expected multi-page PDF for {style:?}, got {}",
+                compiled.pages().len()
+            );
+            assert!(
+                diff <= 2,
+                "parity drift for {style:?}/{font}: typst={} live={} (diff={diff})",
+                compiled.pages().len(),
+                live.total_pages
+            );
+        }
     }
 }

@@ -2,6 +2,11 @@
 
 #let is_doc_rtl = inputs.default_dir == "rtl"
 
+#let to_fa_digits(n) = {
+  let map = ("0": "۰", "1": "۱", "2": "۲", "3": "۳", "4": "۴", "5": "۵", "6": "۶", "7": "۷", "8": "۸", "9": "۹")
+  str(n).clusters().map(c => map.at(c, default: c)).join()
+}
+
 #let watermark = if inputs.watermark_text != "" {
   rotate(
     -35deg,
@@ -25,6 +30,16 @@
     right: if is_doc_rtl { inputs.margin_inline_start_mm * 1mm } else { inputs.margin_inline_end_mm * 1mm },
     left: if is_doc_rtl { inputs.margin_inline_end_mm * 1mm } else { inputs.margin_inline_start_mm * 1mm },
   ),
+  header-ascent: 11mm,
+  header: context {
+    let p = counter(page).get().first()
+    if p >= 1 {
+      let label = if is_doc_rtl { to_fa_digits(p) } else { str(p) }
+      align(if is_doc_rtl { left } else { right })[
+        #text(size: 10pt, label)
+      ]
+    }
+  },
   background: watermark,
 )
 
@@ -127,7 +142,7 @@
   let pad_left = if item_rtl { st.indent_end_mm * 1mm } else { st.indent_start_mm * 1mm }
 
   if k == "dual_dialogue" {
-    block(above: 0.55em, below: 0.7em, width: 100%)[
+    block(above: 0.55em, below: 0.7em, width: 100%, breakable: false)[
       #grid(
         columns: (1fr, 1fr),
         column-gutter: 6mm,
@@ -159,10 +174,12 @@
       #align(typo_align("start", item.dir))[#item.text]
     ]
   } else {
+    let is_sticky = k == "act_heading" or k == "scene_heading" or k == "character" or k == "parenthetical"
     block(
       above: st.space_before_pt * 1pt,
       below: st.space_after_pt * 1pt,
       width: 100%,
+      sticky: is_sticky,
     )[
       #set text(
         lang: if item_rtl { "fa" } else { "en" },
@@ -272,57 +289,51 @@
 }
 
 #if inputs.has_title_page {
-  let tp = inputs.title_page
-  v(1fr)
-  align(center)[
-    #if tp.title != "" [
-      #text(size: 24pt, weight: "bold", tp.title)
-    ]
-    #if tp.subtitle != "" [
-      #v(0.8em)
-      #text(size: 14pt, tp.subtitle)
-    ]
-    #if tp.author != "" [
-      #v(2em)
-      #text(size: 13pt, tp.author)
-    ]
-    #if tp.adaptor_or_translator != "" [
-      #v(0.6em)
-      #text(size: 11pt, tp.adaptor_or_translator)
-    ]
-  ]
-  if tp.cast_list != "" {
-    v(1.8em)
-    block(width: 100%)[
-      #align(if is_doc_rtl { right } else { left })[
-        #strong(if is_doc_rtl { "شخصیت‌ها:" } else { "Cast:" })\
-        #text(size: 11pt, tp.cast_list)
+  page(header: none)[
+    #let tp = inputs.title_page
+    #v(1fr)
+    #align(center)[
+      #if tp.title != "" [
+        #text(size: 24pt, weight: "bold", tp.title)
+      ]
+      #if tp.subtitle != "" [
+        #v(0.8em)
+        #text(size: 14pt, tp.subtitle)
+      ]
+      #if tp.author != "" [
+        #v(2em)
+        #text(size: 13pt, tp.author)
+      ]
+      #if tp.adaptor_or_translator != "" [
+        #v(0.6em)
+        #text(size: 11pt, tp.adaptor_or_translator)
       ]
     ]
-  }
-  if tp.notes != "" {
-    v(1.0em)
-    block(width: 100%)[
-      #align(if is_doc_rtl { right } else { left })[
-        #text(size: 10.5pt, fill: luma(80), tp.notes)
+    #if tp.cast_list != "" {
+      v(1.8em)
+      block(width: 100%)[
+        #align(if is_doc_rtl { right } else { left })[
+          #strong(if is_doc_rtl { "شخصیت‌ها:" } else { "Cast:" })\
+          #text(size: 11pt, tp.cast_list)
+        ]
       ]
+    }
+    #if tp.notes != "" {
+      v(1.0em)
+      block(width: 100%)[
+        #align(if is_doc_rtl { right } else { left })[
+          #text(size: 10.5pt, fill: luma(80), tp.notes)
+        ]
+      ]
+    }
+    #v(1fr)
+    #align(if is_doc_rtl { right } else { left })[
+      #if tp.contact != "" [#text(size: 10pt, tp.contact)\ ]
+      #if tp.draft_date != "" [#text(size: 10pt, tp.draft_date)\ ]
+      #if tp.copyright_note != "" [#text(size: 10pt, tp.copyright_note)]
     ]
-  }
-  v(1fr)
-  align(if is_doc_rtl { right } else { left })[
-    #if tp.contact != "" [#text(size: 10pt, tp.contact)\ ]
-    #if tp.draft_date != "" [#text(size: 10pt, tp.draft_date)\ ]
-    #if tp.copyright_note != "" [#text(size: 10pt, tp.copyright_note)]
+    #counter(page).update(0)
   ]
-  pagebreak()
 }
 
-#for (idx, pg) in inputs.pages.enumerate() {
-  if idx > 0 {
-    pagebreak()
-  }
-  place(top + (if is_doc_rtl { left } else { right }), dy: -11mm)[
-    #text(size: 10pt, pg.page_num_fa)
-  ]
-  render_page_items(pg.items)
-}
+#render_page_items(inputs.items)

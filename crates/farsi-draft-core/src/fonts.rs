@@ -4,10 +4,19 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use ttf_parser::{name_id, Face, PlatformId};
+
+pub const BUNDLED_FONT_BLOBS: [&[u8]; 6] = [
+    include_bytes!("../../../assets/fonts/ttf/Vazirmatn-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/ttf/Vazirmatn-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/ttf/Parastoo.ttf"),
+    include_bytes!("../../../assets/fonts/ttf/Parastoo-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/ttf/IBMPlexSans-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/ttf/IBMPlexSans-Bold.ttf"),
+];
 
 const MAX_SCAN_FILE_BYTES: u64 = 30 * 1024 * 1024;
 const MAX_LOAD_FILE_BYTES: u64 = 25 * 1024 * 1024;
@@ -31,6 +40,194 @@ pub struct SystemFontRecord {
 }
 
 static SYSTEM_FONTS: OnceLock<Vec<SystemFontRecord>> = OnceLock::new();
+
+struct FontAdvanceMetrics {
+    avg_advance_em: f32,
+    space_advance_em: f32,
+    advances_em: HashMap<char, f32>,
+}
+
+static ADVANCE_METRICS_CACHE: OnceLock<Mutex<HashMap<(String, bool), Arc<FontAdvanceMetrics>>>> =
+    OnceLock::new();
+
+fn build_advance_metrics(bytes: &[u8]) -> Option<FontAdvanceMetrics> {
+    let face = Face::parse(bytes, 0).ok()?;
+    let upm = f32::from(face.units_per_em()).max(1.0);
+    let mut advances_em = HashMap::new();
+
+    let mut insert_char = |ch: char| {
+        if let Some(gid) = face.glyph_index(ch) {
+            if let Some(adv) = face.glyph_hor_advance(gid) {
+                advances_em.insert(ch, adv as f32 / upm);
+            }
+        }
+    };
+
+    for code in 0x20u32..=0x7Eu32 {
+        if let Some(ch) = char::from_u32(code) {
+            insert_char(ch);
+        }
+    }
+    for code in (0x0600u32..=0x06FFu32)
+        .chain(0xFB50u32..=0xFDFFu32)
+        .chain(0xFE70u32..=0xFEFFu32)
+    {
+        if let Some(ch) = char::from_u32(code) {
+            insert_char(ch);
+        }
+    }
+    for ch in ['«', '»', '—', '–', '…', '،', '؛', '؟'] {
+        insert_char(ch);
+    }
+
+    let space_advance_em = advances_em.get(&' ').copied().filter(|&v| v > 0.0).unwrap_or(0.28);
+
+    let mut sum = 0.0f32;
+    let mut count = 0usize;
+    for ch in ('a'..='z').chain('A'..='Z').chain([
+        'ا', 'ب', 'پ', 'ت', 'ث', 'ج', 'چ', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'ژ', 'س', 'ش', 'ص', 'ض',
+        'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ک', 'گ', 'ل', 'م', 'ن', 'و', 'ه', 'ی',
+    ]) {
+        if let Some(&adv) = advances_em.get(&ch) {
+            if adv > 0.0 {
+                sum += adv;
+                count += 1;
+            }
+        }
+    }
+    let avg_advance_em = if count > 0 { sum / count as f32 } else { 0.52 };
+
+    Some(FontAdvanceMetrics {
+        avg_advance_em,
+        space_advance_em,
+        advances_em,
+    })
+}
+
+fn bundled_blob_for_family(font_family: &str, bold: bool) -> Option<&'static [u8]> {
+    match normalize_family_fuzzy(font_family).as_str() {
+        "vazirmatn" => Some(BUNDLED_FONT_BLOBS[if bold { 1 } else { 0 }]),
+        "parastoo" => Some(BUNDLED_FONT_BLOBS[if bold { 3 } else { 2 }]),
+        "ibmplexsans" => Some(BUNDLED_FONT_BLOBS[if bold { 5 } else { 4 }]),
+        _ => None,
+    }
+}
+
+fn fallback_bundled_blob(font_family: &str, bold: bool) -> &'static [u8] {
+    let lower = font_family.trim().to_ascii_lowercase();
+    if ["lotus", "nazanin", "mitra", "zar", "roy", "badr", "titr", "parastoo"]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
+        BUNDLED_FONT_BLOBS[if bold { 3 } else { 2 }]
+    } else if ["calibri", "arial", "helvetica", "courier", "times", "ibm"]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
+        BUNDLED_FONT_BLOBS[if bold { 5 } else { 4 }]
+    } else {
+        BUNDLED_FONT_BLOBS[if bold { 1 } else { 0 }]
+    }
+}
+
+fn load_advance_metrics(font_family: &str, bold: bool) -> Arc<FontAdvanceMetrics> {
+    let key = (normalize_family_fuzzy(font_family), bold);
+    let cache = ADVANCE_METRICS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(m) = guard.get(&key) {
+            return Arc::clone(m);
+        }
+    }
+
+    let built = bundled_blob_for_family(font_family, bold)
+        .and_then(build_advance_metrics)
+        .or_else(|| {
+            let files = load_font_files_for_families(&[font_family]);
+            if files.is_empty() {
+                return None;
+            }
+            let matching = files.iter().find(|bytes| {
+                Face::parse(bytes, 0).ok().is_some_and(|face| {
+                    let is_bold = face.is_bold() || face.weight().to_number() >= 600;
+                    is_bold == bold
+                })
+            });
+            let chosen = matching.or_else(|| files.first())?;
+            build_advance_metrics(chosen)
+        })
+        .or_else(|| build_advance_metrics(fallback_bundled_blob(font_family, bold)))
+        .unwrap_or_else(|| FontAdvanceMetrics {
+            avg_advance_em: 0.52,
+            space_advance_em: 0.28,
+            advances_em: HashMap::new(),
+        });
+
+    let arc = Arc::new(built);
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, Arc::clone(&arc));
+    }
+    arc
+}
+
+fn is_zero_width_or_mark(ch: char) -> bool {
+    let code = ch as u32;
+    matches!(ch, '\u{200C}' | '\u{200D}' | '\u{200E}' | '\u{200F}' | '\u{FEFF}')
+        || (0x064B..=0x065F).contains(&code)
+        || code == 0x0670
+        || (0x0610..=0x061A).contains(&code)
+}
+
+fn is_arabic_letter(ch: char) -> bool {
+    ('\u{0621}'..='\u{064A}').contains(&ch)
+        || matches!(ch, 'پ' | 'چ' | 'ژ' | 'ک' | 'گ' | 'ی' | 'آ')
+}
+
+pub fn measure_text_width_mm(text: &str, font_family: &str, font_size_pt: f32, bold: bool) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let metrics = load_advance_metrics(font_family, bold);
+    let pt_mm = font_size_pt.clamp(6.0, 48.0) * (25.4 / 72.0);
+    let chars: Vec<char> = text.chars().collect();
+    let mut total_em = 0.0f32;
+
+    for (idx, &ch) in chars.iter().enumerate() {
+        if is_zero_width_or_mark(ch) {
+            continue;
+        }
+        if ch == ' ' {
+            total_em += metrics.space_advance_em;
+            continue;
+        }
+        let adv = metrics
+            .advances_em
+            .get(&ch)
+            .copied()
+            .filter(|&v| v > 0.0)
+            .unwrap_or(metrics.avg_advance_em);
+
+        if is_arabic_letter(ch) {
+            let prev_is_arabic = chars[..idx]
+                .iter()
+                .rev()
+                .find(|&&c| !matches!(c as u32, 0x064B..=0x065F | 0x0670 | 0x0610..=0x061A))
+                .is_some_and(|&c| is_arabic_letter(c));
+            let next_is_arabic = chars[idx + 1..]
+                .iter()
+                .find(|&&c| !matches!(c as u32, 0x064B..=0x065F | 0x0670 | 0x0610..=0x061A))
+                .is_some_and(|&c| is_arabic_letter(c));
+            if prev_is_arabic || next_is_arabic {
+                total_em += adv * 0.85;
+            } else {
+                total_em += adv;
+            }
+        } else {
+            total_em += adv;
+        }
+    }
+
+    total_em * pt_mm
+}
 
 fn font_scan_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -321,5 +518,34 @@ mod tests {
         assert!(empty.is_empty());
         assert_eq!(normalize_family_fuzzy("B Lotus"), "blotus");
         assert_eq!(normalize_family_fuzzy("B-Nazanin"), "bnazanin");
+    }
+
+    #[test]
+    fn ttf_parser_measure_text_width_respects_size_bold_glyphs_and_zero_width_marks() {
+        let w_11 = measure_text_width_mm("سلام دنیا", "Vazirmatn", 11.0, false);
+        let w_14 = measure_text_width_mm("سلام دنیا", "Vazirmatn", 14.0, false);
+        assert!(w_14 > w_11, "expected 14pt ({w_14}) > 11pt ({w_11})");
+
+        let w_reg = measure_text_width_mm("سلام دنیا", "Vazirmatn", 12.0, false);
+        let w_bold = measure_text_width_mm("سلام دنیا", "Vazirmatn", 12.0, true);
+        assert!(w_bold >= w_reg, "expected bold ({w_bold}) >= regular ({w_reg})");
+
+        let w_wide = measure_text_width_mm("WWWWW", "IBM Plex Sans", 12.0, false);
+        let w_narrow = measure_text_width_mm("iiiii", "IBM Plex Sans", 12.0, false);
+        assert!(
+            w_wide > w_narrow,
+            "expected WWWWW ({w_wide}) > iiiii ({w_narrow})"
+        );
+
+        let w_plain = measure_text_width_mm("سلام", "Vazirmatn", 12.0, false);
+        let w_zwnj = measure_text_width_mm("سلام\u{200C}", "Vazirmatn", 12.0, false);
+        assert!(
+            (w_zwnj - w_plain).abs() < 0.01,
+            "expected ZWNJ delta < 0.01mm, got {}",
+            (w_zwnj - w_plain).abs()
+        );
+
+        let w_lotus = measure_text_width_mm("سلام دنیا", "B Lotus", 12.0, false);
+        assert!(w_lotus > 0.0, "expected positive fallback width for B Lotus");
     }
 }

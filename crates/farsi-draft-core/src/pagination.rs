@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{ElementKind, LayoutPreset, ScriptBlock, ScriptDocument};
+use crate::fonts::measure_text_width_mm;
+use crate::model::{
+    DialogueLayout, ElementKind, LayoutPreset, ScriptBlock, ScriptDocument, TemplateDefinition,
+};
 use crate::smart_type::strip_character_extension;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,24 +41,16 @@ pub struct PaginationMap {
     pub block_locations: Vec<BlockPageSpan>,
 }
 
-fn base_char_width_mm_at_12pt(font_family: &str) -> f32 {
-    let lower = font_family.trim().to_ascii_lowercase();
-    if lower.contains("parastoo") || lower.contains("lotus") || lower.contains("nazanin") {
-        2.08
-    } else if lower.contains("mitra") || lower.contains("calibri") {
-        2.00
-    } else {
-        2.22
+fn column_width_mm(preset: &LayoutPreset, tpl: &TemplateDefinition, kind: ElementKind) -> f32 {
+    if tpl.dialogue_layout == DialogueLayout::InlineHangingColumn
+        && matches!(kind, ElementKind::Dialogue | ElementKind::Parenthetical)
+    {
+        let spec = tpl.style_for_kind(kind);
+        let effective_start = spec
+            .indent_start_mm
+            .max(tpl.speaker_column_mm + tpl.speaker_gutter_mm);
+        return (preset.printable_width_mm - effective_start - spec.indent_end_mm).max(16.0);
     }
-}
-
-fn avg_char_width_mm_for_spec(font_family: &str, font_size_pt: f32) -> f32 {
-    let base = base_char_width_mm_at_12pt(font_family);
-    let scale = (font_size_pt.clamp(6.0, 48.0)) / 12.0;
-    (base * scale).max(1.1)
-}
-
-fn column_width_mm(preset: &LayoutPreset, kind: ElementKind) -> f32 {
     match kind {
         ElementKind::ActHeading | ElementKind::SceneHeading | ElementKind::Shot => {
             preset.scene_heading.width_mm
@@ -71,8 +66,41 @@ fn column_width_mm(preset: &LayoutPreset, kind: ElementKind) -> f32 {
     }
 }
 
-fn wrap_lines(text: &str, max_chars_per_line: usize) -> Vec<String> {
-    let cap = max_chars_per_line.max(8);
+fn split_oversized_word(
+    word: &str,
+    cap_mm: f32,
+    font_family: &str,
+    font_size_pt: f32,
+    bold: bool,
+    out: &mut Vec<String>,
+) -> (String, f32) {
+    let mut chunk = String::new();
+    let mut chunk_mm = 0.0f32;
+    for ch in word.chars() {
+        let mut buf = [0u8; 4];
+        let ch_str = ch.encode_utf8(&mut buf);
+        let ch_mm = measure_text_width_mm(ch_str, font_family, font_size_pt, bold);
+        if !chunk.is_empty() && chunk_mm + ch_mm > cap_mm {
+            out.push(chunk);
+            chunk = String::from(ch);
+            chunk_mm = ch_mm;
+        } else {
+            chunk.push(ch);
+            chunk_mm += ch_mm;
+        }
+    }
+    (chunk, chunk_mm)
+}
+
+fn wrap_lines_by_width(
+    text: &str,
+    max_width_mm: f32,
+    font_family: &str,
+    font_size_pt: f32,
+    bold: bool,
+) -> Vec<String> {
+    let cap_mm = max_width_mm.max(16.0);
+    let space_mm = measure_text_width_mm(" ", font_family, font_size_pt, bold);
     let mut lines = Vec::new();
     for para in text.split('\n') {
         let trimmed = para.trim();
@@ -81,20 +109,34 @@ fn wrap_lines(text: &str, max_chars_per_line: usize) -> Vec<String> {
             continue;
         }
         let mut current = String::new();
-        let mut current_len = 0usize;
+        let mut current_mm = 0.0f32;
         for word in trimmed.split_whitespace() {
-            let w_len = word.chars().count();
+            let word_mm = measure_text_width_mm(word, font_family, font_size_pt, bold);
             if current.is_empty() {
-                current.push_str(word);
-                current_len = w_len;
-            } else if current_len + 1 + w_len <= cap {
+                if word_mm <= cap_mm {
+                    current.push_str(word);
+                    current_mm = word_mm;
+                } else {
+                    let (rem, rem_mm) =
+                        split_oversized_word(word, cap_mm, font_family, font_size_pt, bold, &mut lines);
+                    current = rem;
+                    current_mm = rem_mm;
+                }
+            } else if current_mm + space_mm + word_mm <= cap_mm {
                 current.push(' ');
                 current.push_str(word);
-                current_len += 1 + w_len;
+                current_mm += space_mm + word_mm;
             } else {
                 lines.push(current);
-                current = word.to_string();
-                current_len = w_len;
+                if word_mm <= cap_mm {
+                    current = word.to_string();
+                    current_mm = word_mm;
+                } else {
+                    let (rem, rem_mm) =
+                        split_oversized_word(word, cap_mm, font_family, font_size_pt, bold, &mut lines);
+                    current = rem;
+                    current_mm = rem_mm;
+                }
             }
         }
         if !current.is_empty() {
@@ -110,8 +152,11 @@ fn wrap_lines(text: &str, max_chars_per_line: usize) -> Vec<String> {
 fn estimate_block_lines(
     block: &ScriptBlock,
     preset: &LayoutPreset,
-    tpl: &crate::model::TemplateDefinition,
+    tpl: &TemplateDefinition,
 ) -> Vec<String> {
+    if block.omitted || block.kind == ElementKind::GhostBeat {
+        return Vec::new();
+    }
     if block.kind == ElementKind::DualDialogue {
         let (left_h, right_h) = if let Some(ref cols) = block.dual_columns {
             let lh: usize = cols
@@ -131,9 +176,6 @@ fn estimate_block_lines(
         let height = left_h.max(right_h).max(1);
         return vec![String::new(); height];
     }
-    if block.kind == ElementKind::GhostBeat {
-        return Vec::new();
-    }
     let spec = tpl.style_for_kind(block.kind);
     let font_name = spec
         .font_family
@@ -142,10 +184,8 @@ fn estimate_block_lines(
         .unwrap_or(&tpl.default_font_family);
     let cheat = block.cheat_level.unwrap_or(0).clamp(-2, 2) as f32;
     let effective_pt = spec.font_size_pt * (1.0 + cheat * 0.025);
-    let char_w = avg_char_width_mm_for_spec(font_name, effective_pt);
-    let width_mm = column_width_mm(preset, block.kind);
-    let max_chars = (width_mm / char_w).floor().max(8.0) as usize;
-    wrap_lines(&block.text, max_chars)
+    let width_mm = column_width_mm(preset, tpl, block.kind);
+    wrap_lines_by_width(&block.text, width_mm, font_name, effective_pt, spec.bold)
 }
 
 fn new_page(page_number: usize) -> PageSlice {
@@ -187,7 +227,7 @@ pub fn paginate_document(doc: &ScriptDocument) -> PaginationMap {
     let mut i = 0;
     while i < doc.blocks.len() {
         let block = &doc.blocks[i];
-        if block.kind == ElementKind::GhostBeat {
+        if block.omitted || block.kind == ElementKind::GhostBeat {
             let cur_page = pages.len();
             block_locations.push(BlockPageSpan {
                 block_id: block.id.clone(),
@@ -452,10 +492,11 @@ mod tests {
 
     #[test]
     fn scene_heading_orphan_pushes_to_next_page() {
-        let filler = "کلمه ".repeat(30);
+        // 30 guaranteed single-line action blocks leave 2 lines on A4 (lpp=32),
+        // which is fewer than scene_heading (1) + keep_with_next_min_lines (2).
         let mut blocks = Vec::new();
-        for i in 0..10 {
-            blocks.push(blk(&format!("a{i}"), ElementKind::Action, &filler));
+        for i in 0..30 {
+            blocks.push(blk(&format!("a{i}"), ElementKind::Action, "یک خط کوتاه."));
         }
         blocks.push(blk("s2", ElementKind::SceneHeading, "داخلی. سالن - شب"));
         blocks.push(blk("a_after", ElementKind::Action, "چراغ روشن می‌شود."));
@@ -563,6 +604,34 @@ mod tests {
                 .items
                 .iter()
                 .any(|i| i.is_continuation_header && i.text == "سارا (ادامه دیالوگ)")
+        );
+    }
+
+    #[test]
+    fn omitted_blocks_consume_zero_lines() {
+        let mut omitted_blk = blk(
+            "om1",
+            ElementKind::Action,
+            &"این یک صحنه حذف شده بسیار طولانی است که نباید صفحه را اشغال کند. ".repeat(20),
+        );
+        omitted_blk.omitted = true;
+        let doc = make_doc(
+            LayoutStyle::FinalDraftRtlBlock,
+            vec![
+                blk("s1", ElementKind::SceneHeading, "داخلی. اتاق - روز"),
+                omitted_blk,
+                blk("a1", ElementKind::Action, "سارا لبخند می‌زند."),
+            ],
+        );
+        let map = paginate_document(&doc);
+        let loc = map.block_locations.iter().find(|b| b.block_id == "om1").unwrap();
+        assert_eq!(loc.line_count, 0);
+        assert!(
+            !map.pages
+                .iter()
+                .flat_map(|p| p.items.iter())
+                .any(|i| i.block_id == "om1"),
+            "omitted block must not emit a RenderedPageItem"
         );
     }
 }
