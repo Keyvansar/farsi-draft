@@ -45,6 +45,7 @@ import type {
   PdfExportOptions,
   ProjectStateDto,
   ProjectTemplate,
+  RecoverySlotInfo,
   RenderedPageItem,
   ScriptAnalytics,
   ScriptBlock,
@@ -62,6 +63,7 @@ const STORAGE_DOC_KEY = "farsi-draft:doc:v1";
 const STORAGE_SNAP_KEY = "farsi-draft:snapshots:v1";
 const STORAGE_TEMPLATES_KEY = "farsi-draft:templates:v1";
 const STORAGE_SETTINGS_KEY = "farsi-draft:app-settings:v1";
+const STORAGE_RECOVERY_KEY = "farsi-draft:recovery:v1";
 const MAX_SNAPSHOTS = 50;
 
 const BROWSER_FONT_CATALOG: FontCatalogEntry[] = [
@@ -1408,4 +1410,30 @@ export const browserFallback = {
   updateAppSettings: async (settings: AppSettings): Promise<AppSettings> =>
     getSession().updateAppSettings(settings),
   resetAppSettings: async (): Promise<AppSettings> => getSession().resetAppSettings(),
+  checkRecovery: async (): Promise<RecoverySlotInfo | null> => {
+    try {
+      const raw = localStorage.getItem(STORAGE_RECOVERY_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { slot?: RecoverySlotInfo; document?: ScriptDocument };
+      return parsed?.slot && parsed?.document ? parsed.slot : null;
+    } catch {
+      return null;
+    }
+  },
+  restoreRecovery: async (_slotId?: string | null): Promise<ProjectStateDto> => {
+    const raw = localStorage.getItem(STORAGE_RECOVERY_KEY);
+    if (!raw) {
+      throw new Error("no recovery checkpoint found");
+    }
+    const parsed = JSON.parse(raw) as { slot: RecoverySlotInfo; document: ScriptDocument };
+    const session = getSession();
+    session.doc = structuredClone(parsed.document);
+    session.filePath = null;
+    session.dirty = true;
+    localStorage.removeItem(STORAGE_RECOVERY_KEY);
+    return session.stateDto();
+  },
+  discardRecovery: async (): Promise<void> => {
+    localStorage.removeItem(STORAGE_RECOVERY_KEY);
+  },
 };

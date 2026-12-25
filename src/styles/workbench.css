@@ -1928,6 +1928,31 @@
   font-size: 0.84rem;
 }
 
+.recovery-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding-inline: var(--space-4);
+  padding-block: var(--space-2);
+  background-color: var(--color-surface-elevated);
+  border-block-end: 1px solid var(--color-border-default);
+  color: var(--color-text-primary);
+  font-size: 0.84rem;
+}
+
+.recovery-banner-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.recovery-banner-copy span {
+  color: var(--color-text-secondary);
+}
+
 .loading-state {
   display: grid;
   place-content: center;
@@ -4790,6 +4815,7 @@
   .status-bar,
   .find-replace-bar,
   .error-banner,
+  .recovery-banner,
   .empty-canvas-hint,
   .sheet-header,
   .alt-cycler-widget,

@@ -120,6 +120,13 @@ export interface Messages {
   errorTitle: string;
   retry: string;
   dismiss: string;
+  saveStatusDraft: string;
+  recoveryBannerTitle: string;
+  recoveryBannerMeta: (title: string, blocks: number) => string;
+  recoveryRestoreBtn: string;
+  recoveryDiscardBtn: string;
+  recoveryRestoredToast: string;
+  recoveryDiscardedToast: string;
   emptyCanvasHint: string;
   hygieneSummary: (yehKaf: number, zwnj: number, guillemets: number) => string;
   hygieneClean: string;
@@ -448,6 +455,14 @@ export const MESSAGES: Record<Locale, Messages> = {
     errorTitle: "خطا در ارتباط با پروژه — متن ویرایشگر حفظ شده است.",
     retry: "تلاش دوباره",
     dismiss: "بستن",
+    saveStatusDraft: "ذخیره موقت",
+    recoveryBannerTitle: "پیش‌نویس ذخیره‌نشده بازیابی شد",
+    recoveryBannerMeta: (title, blocks) =>
+      `«${title}» (${toPersianDigits(String(blocks))} پاراگراف)`,
+    recoveryRestoreBtn: "بازیابی پیش‌نویس",
+    recoveryDiscardBtn: "حذف پیش‌نویس",
+    recoveryRestoredToast: "پیش‌نویس بازیابی شد.",
+    recoveryDiscardedToast: "پیش‌نویس موقت حذف شد.",
     emptyCanvasHint: "برای آغاز نوشتن تایپ کنید؛ جابه‌جایی میان پاراگراف‌ها با",
     hygieneSummary: (yk, zw, gl) =>
       `اصلاح نگارش فارسی: ${toPersianDigits(String(yk))} ی/ک، ${toPersianDigits(String(zw))} نیم‌فاصله و ${toPersianDigits(String(gl))} گیومه اصلاح شد.`,
@@ -780,6 +795,13 @@ export const MESSAGES: Record<Locale, Messages> = {
     errorTitle: "Project operation failed — editor content is preserved.",
     retry: "Retry",
     dismiss: "Dismiss",
+    saveStatusDraft: "Draft backed up",
+    recoveryBannerTitle: "Unsaved draft recovered",
+    recoveryBannerMeta: (title, blocks) => `"${title}" (${blocks} blocks)`,
+    recoveryRestoreBtn: "Restore Draft",
+    recoveryDiscardBtn: "Discard",
+    recoveryRestoredToast: "Draft restored.",
+    recoveryDiscardedToast: "Recovered draft discarded.",
     emptyCanvasHint: "Start typing; switch elements with",
     hygieneSummary: (yk, zw, gl) =>
       `Hygiene: fixed ${yk} Yeh/Kaf, ${zw} ZWNJ, ${gl} guillemets.`,

@@ -202,6 +202,9 @@ export function App() {
     loading,
     errorMsg,
     setErrorMsg,
+    recoveryInfo,
+    handleRestoreRecovery,
+    handleDiscardRecovery,
     doc,
     docVersion,
     pagination,
@@ -1109,6 +1112,37 @@ export function App() {
               onClick={() => setErrorMsg(null)}
             >
               {t.dismiss}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {recoveryInfo && (
+        <div
+          className="recovery-banner"
+          role="region"
+          aria-label={t.recoveryBannerTitle}
+        >
+          <div className="recovery-banner-copy">
+            <strong>{t.recoveryBannerTitle}</strong>
+            <span>
+              {t.recoveryBannerMeta(recoveryInfo.title, recoveryInfo.block_count)}
+            </span>
+          </div>
+          <div className="toolbar-group">
+            <button
+              type="button"
+              className="tool-btn tool-btn--primary"
+              onClick={() => void handleRestoreRecovery()}
+            >
+              {t.recoveryRestoreBtn}
+            </button>
+            <button
+              type="button"
+              className="tool-btn"
+              onClick={() => void handleDiscardRecovery()}
+            >
+              {t.recoveryDiscardBtn}
             </button>
           </div>
         </div>

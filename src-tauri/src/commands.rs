@@ -31,7 +31,7 @@ use farsi_draft_core::persian::{
 };
 use farsi_draft_core::settings::AppSettings;
 use farsi_draft_core::smart_type::{SmartTypeCategory, SmartTypeIndex};
-use farsi_draft_core::storage::{ProjectStore, SnapshotMeta};
+use farsi_draft_core::storage::{ProjectStore, RecoverySlotInfo, RecoveryStore, SnapshotMeta};
 
 use crate::templates::TemplateStore;
 
@@ -43,6 +43,7 @@ pub struct ProjectSession {
     pub templates: TemplateStore,
     pub settings: AppSettings,
     pub settings_path: Option<PathBuf>,
+    pub recovery: Option<RecoveryStore>,
     pub file_path: Option<PathBuf>,
     pub smart_type: SmartTypeIndex,
     pub pagination: PaginationMap,
@@ -172,6 +173,14 @@ impl ProjectSession {
     }
 
     pub fn with_stores(templates: TemplateStore, settings_path: Option<PathBuf>) -> Self {
+        Self::with_app_stores(templates, settings_path, None)
+    }
+
+    pub fn with_app_stores(
+        templates: TemplateStore,
+        settings_path: Option<PathBuf>,
+        recovery_dir: Option<PathBuf>,
+    ) -> Self {
         let document = starter_screenplay();
         let store = ProjectStore::open_in_memory().expect("in-memory SQLite store must initialize");
         let settings = settings_path
@@ -186,6 +195,7 @@ impl ProjectSession {
             templates,
             settings,
             settings_path,
+            recovery: recovery_dir.map(RecoveryStore::new),
             file_path: None,
             smart_type,
             pagination,
@@ -280,14 +290,62 @@ impl ProjectSession {
                 .map_err(|e| e.to_string())?;
             self.store = disk_store;
             self.file_path = Some(path);
+            self.dirty = false;
+            if let Some(ref rec) = self.recovery {
+                let _ = rec.clear_all();
+            }
+        } else if self.file_path.is_some() {
+            self.store
+                .save_document(&self.document)
+                .map_err(|e| e.to_string())?;
+            self.dirty = false;
+            if let Some(ref rec) = self.recovery {
+                let _ = rec.clear_all();
+            }
         } else {
             self.store
                 .save_document(&self.document)
                 .map_err(|e| e.to_string())?;
+            if let Some(ref rec) = self.recovery {
+                rec.write_checkpoint(&self.document, None)
+                    .map_err(|e| e.to_string())?;
+            }
+            // Untitled in-memory draft is backed up to rolling recovery, not yet saved to a user .fdrst path.
+            self.dirty = true;
         }
 
-        self.dirty = false;
         Ok(self.state_dto())
+    }
+
+    pub fn check_recovery(&self) -> Result<Option<RecoverySlotInfo>, String> {
+        let Some(ref rec) = self.recovery else {
+            return Ok(None);
+        };
+        rec.latest_checkpoint().map_err(|e| e.to_string())
+    }
+
+    pub fn restore_recovery(&mut self, slot_id: Option<&str>) -> Result<ProjectStateDto, String> {
+        let (_info, doc) = {
+            let Some(ref rec) = self.recovery else {
+                return Err("recovery store unavailable".to_string());
+            };
+            let loaded = rec.load_checkpoint(slot_id).map_err(|e| e.to_string())?;
+            let _ = rec.clear_all();
+            loaded
+        };
+        self.document = doc;
+        self.store = ProjectStore::open_in_memory().map_err(|e| e.to_string())?;
+        self.file_path = None;
+        self.dirty = true;
+        self.refresh_derived();
+        Ok(self.state_dto())
+    }
+
+    pub fn discard_recovery(&mut self) -> Result<(), String> {
+        if let Some(ref rec) = self.recovery {
+            rec.clear_all().map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     pub fn list_snapshots(&self) -> Result<Vec<SnapshotMeta>, String> {
@@ -1041,6 +1099,26 @@ pub fn update_custom_smart_type(
     Ok(lock_session(&state)?.update_custom_smart_type(entries))
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub fn check_recovery(
+    state: State<'_, Mutex<ProjectSession>>,
+) -> Result<Option<RecoverySlotInfo>, String> {
+    lock_session(&state)?.check_recovery()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn restore_recovery(
+    state: State<'_, Mutex<ProjectSession>>,
+    slot_id: Option<String>,
+) -> Result<ProjectStateDto, String> {
+    lock_session(&state)?.restore_recovery(slot_id.as_deref())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn discard_recovery(state: State<'_, Mutex<ProjectSession>>) -> Result<(), String> {
+    lock_session(&state)?.discard_recovery()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1405,5 +1483,63 @@ mod tests {
 
         assert_eq!(sanitize_filename_slug("../../etc/passwd", 1), "etc_passwd");
         assert_eq!(sanitize_filename_slug("...", 2), "copy-2");
+    }
+
+    #[test]
+    fn untitled_autosave_writes_recovery_and_survives_simulated_restart() {
+        let rec_dir = std::env::temp_dir().join(format!("farsi_draft_rec_cmd_{}", new_id()));
+        let saved_fdrst = temp_file("recovered.fdrst");
+
+        {
+            let mut session1 = ProjectSession::with_app_stores(
+                TemplateStore::in_memory(),
+                None,
+                Some(rec_dir.clone()),
+            );
+            session1.document.title_page.title = "پیش‌نویس گم‌شده".into();
+            session1.document.blocks.push(ScriptBlock {
+                id: "crash-b1".into(),
+                kind: ElementKind::Dialogue,
+                text: "دیالوگ نجات‌یافته پس از کرش".into(),
+                ..Default::default()
+            });
+            let dto = session1
+                .save_project(None, None)
+                .expect("untitled autosave to recovery");
+            assert!(dto.dirty, "untitled draft remains dirty until saved to user path");
+            assert!(session1.check_recovery().unwrap().is_some());
+        }
+
+        // Simulate restart with fresh session pointing to the same recovery directory.
+        let mut session2 = ProjectSession::with_app_stores(
+            TemplateStore::in_memory(),
+            None,
+            Some(rec_dir.clone()),
+        );
+        let found = session2
+            .check_recovery()
+            .expect("check recovery")
+            .expect("recovery slot must exist");
+        assert_eq!(found.title, "پیش‌نویس گم‌شده");
+
+        let restored = session2
+            .restore_recovery(None)
+            .expect("restore recovery");
+        assert_eq!(restored.document.title_page.title, "پیش‌نویس گم‌شده");
+        assert!(restored
+            .document
+            .blocks
+            .iter()
+            .any(|b| b.text == "دیالوگ نجات‌یافته پس از کرش"));
+        assert!(session2.check_recovery().unwrap().is_none());
+
+        let saved_dto = session2
+            .save_project(Some(&saved_fdrst.to_string_lossy()), None)
+            .expect("save recovered draft to file");
+        assert!(!saved_dto.dirty);
+        assert!(session2.check_recovery().unwrap().is_none());
+
+        let _ = std::fs::remove_file(&saved_fdrst);
+        let _ = std::fs::remove_dir_all(&rec_dir);
     }
 }

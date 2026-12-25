@@ -1,40 +1,54 @@
-# Handoff — Farsi Draft (`فارسی‌درفت`) — v0.7.0
-*Updated: 2026-12-25 03:37*
+# Handoff — Farsi Draft (`فارسی‌درفت`) — v0.8.0
+*Updated: 2026-12-25 04:05*
 
 ## 1. Current Goal
-Build **Farsi Draft (`فارسی‌درفت`) v0.7.0**, a bilingual (`fa` RTL default / `en` LTR) screenwriting (`فیلمنامه`) and stage-playwriting (`نمایشنامه`) desktop app in Rust (`Tauri v2`) + ProseMirror/TipTap + React 19 + embedded Typst PDF. **Pre-v0.8 baseline is committed (`45a579d` on `main`)** and the **23-term Persian UI terminology overhaul** is applied and verified green in the working tree.
+Build **Farsi Draft (`فارسی‌درفت`) v0.8.0**, a bilingual (`fa` RTL default / `en` LTR) screenwriting (`فیلمنامه`) and stage-playwriting (`نمایشنامه`) desktop app in Rust (`Tauri v2`) + ProseMirror/TipTap + React 19 + embedded Typst PDF. **All four v0.8.0 workstreams (WS1–WS4) are complete and verified green on `main`.**
 
 ## 2. Completed & Verified
-- **Pre-v0.8 Committed (`45a579d` on `main`, ahead of `origin/main` by 1):**
-  - `.top-toolbar` overlap fix (`src/styles/workbench.css`), Persian batch watermark summary fix (`src/components/ExportModal.tsx`), `Cargo.lock` `0.7.0` sync, deleted unused `public/assets/aistudio/image_70ff6f28.png`, updated `HANDOFF.md`.
-  - Rebuilt `target/release/farsi-draft.exe` (`51.16 MB`, `2026-12-25 01:04:02 AM`); `target/debug` cleared (`C:` `12.84 GB` free).
-- **23-Term Persian UI Terminology Overhaul (uncommitted on top of `45a579d`, 16 files):**
-  - Replaced formal/unclear strings across `src/i18n/messages.ts`, `TopMenuBar.tsx`, `TopToolbar.tsx`, `StudioInspector.tsx`, `DialogueTunerDrawer.tsx`, `BreakdownReportModal.tsx`, `FormatAssistantModal.tsx`, `CommandPalette.tsx`, `StoryMapBar.tsx`, `SceneNavigator.tsx`, `ExportModal.tsx`, `SettingsModal.tsx`, `ScriptEditor.tsx`, `App.tsx`, `ipc/studioTools.ts`, `tutorial/tutorialSteps.ts`, `tests/studio-expansion.test.ts`, and `e2e/farsi-draft.spec.ts`.
-  - Key standardized terms: `بازگشت / انجام مجدد`, `کپی / جای‌گذاری`, `وارد کردن`, `اصلاح نگارش فارسی`, `تاریخچه نسخه‌ها`, `ظاهر برنامه`, `پاراگراف`, `توضیح صحنه`, `انتقال صحنه`, `توضیح اجرایی`, `یادداشت خطی (در چاپ نمی‌آید)`, `تخته ساختار داستان`, `فهرست صحنه‌ها`, `پنل جزئیات`, `نقشه داستان`, `جست‌وجوی سریع`, `حالت ماشین‌تحریر`, `بازبینی دیالوگ‌های شخصیت`, `فهرست عوامل و لوازم صحنه`, `افزودن متن جایگزین`, `فشرده‌کردن / بازکردن فاصله خط`, `بازبینی خودکار ساختار`, `نام گوینده در حاشیه (سبک نمایشنامه)`. (`توضیح داخل پرانتز` kept unchanged.)
+- **Pre-v0.8 Committed on `main`:**
+  - `45a579d` — `fix: resolve pre-v0.8 toolbar overlap, export copy, and cleanup`
+  - `5c03325` — `refactor(i18n): standardize 23 Persian UI terms across app and tests`
+- **WS1 — Portable CI + `tsx` DevDep (`d8661ba`):**
+  - Added `tsx` (`4.23.16`) to `devDependencies` and `"test:unit": "tsx --test tests/*.test.ts"` in `package.json`.
+  - Added portable `scripts/run-audit-ui.mjs` wrapper (respects `AUDIT_UI_SCRIPT`, falls back to `~/.gemini/config/skills/building-bilingual-ui/scripts/audit-ui.mjs`, skips cleanly with notice in external CI).
+  - Added `.github/workflows/ci.yml` (`frontend`, `rust-core` on Linux, `rust-workspace-windows` on Windows).
+- **WS2 — Typst Pagination Parity + `ttf-parser` Font Metrics (`9c71581`):**
+  - Consolidated `BUNDLED_FONT_BLOBS` in `crates/farsi-draft-core/src/fonts.rs` and added cached `ttf-parser` `measure_text_width_mm` (size, bold, glyph advance, zero-width marks, cursive joining, OS lookup + deterministic fallback).
+  - Updated `crates/farsi-draft-core/src/pagination.rs` to use `wrap_lines_by_width`, `InlineHangingColumn` dialogue column width, and zero-line `omitted` blocks.
+  - Refactored `crates/farsi-draft-core/src/codecs/pdf_typst.rs` (`compile_typst_document` flat `inputs.items` stream with `omitted`, `include_ghost_beats`, `auto_contd_after_action`) and `crates/farsi-draft-core/templates/script.typ` (`page(header: none)` title page + `counter(page).update(0)`, native `header: context`, `sticky: true`, `breakable: false` dual dialogue).
+- **WS3 — Tiered FDX/DOCX Round-Trip + Zip-Bomb Guards (`d39ec02`):**
+  - `crates/farsi-draft-core/src/codecs/docx.rs`: streaming decompression validation across all zip entries (`20 MB` cap, `100:1` ratio cap above `1 MB` floor), Tier 1 interop (`FDCast`/`FDNotes`, `TextSpan`, `dir`), and Tier 2 lossless `farsi-draft/metadata.json` sidecar with FNV-1a external-edit reconciliation.
+  - `crates/farsi-draft-core/src/codecs/fdx.rs`: Tier 1 interop (`FarsiDraftDir`, `Omitted`, `Style` spans, `CastList`/`Notes`, `FarsiDraftDualCol` exact dual-column split) and Tier 2 `<FarsiDraftSnapshot>` lossless round-trip with external-edit detection.
+- **WS4 — Rolling Crash Recovery + `0.8.0` Bump (this commit):**
+  - `crates/farsi-draft-core/src/storage.rs`: added `RecoveryStore` (3-slot rolling ring + `recovery.json` manifest, WAL checkpoint + `DELETE` journal switch before Windows atomic rename, corrupt-slot fallback).
+  - `src-tauri/src/{commands.rs,lib.rs}`: wired `<app_data_dir>/recovery`, wrote rolling checkpoints on untitled `save_project(None, ...)` (keeping `dirty = true`), cleared on explicit save, exposed `check_recovery`, `restore_recovery`, `discard_recovery`.
+  - Frontend (`src/ipc/{types,client,browserFallback}.ts`, `src/hooks/useProjectSession.ts`, `src/components/StatusBar.tsx`, `src/i18n/messages.ts`, `src/App.tsx`, `src/styles/workbench.css`): `draft` save status (`ذخیره موقت`), accessible bilingual `.recovery-banner`, and Playwright E2E + Axe check.
+  - Bumped version to `0.8.0` in `Cargo.toml`, `package.json`, `src-tauri/tauri.conf.json` (plus `Cargo.lock` sync).
 - **Verified Passing on Windows (2026-12-25):**
-  - `cargo test --workspace --quiet` → **`70 passed; 0 failed`** (`60` `farsi-draft-core` + `10` `src-tauri` on `5eb7aa9`; zero Rust source changes since).
-  - `audit-ui.mjs` → **`Audit PASSED | Files: 45 | P0: 0 | P1: 0 | P2: 0`**.
-  - `npx --yes tsx --test tests/*.test.ts` → **`26 passed; 0 failed`** (`12` suites).
-  - `pnpm build` (`tsc && vite build`) → **`0` errors, `0` chunk warnings** (`index-*.js` `262.86 kB`, `index-*.css` `103.09 kB`).
-  - `pnpm test:e2e --reporter=line` → **`16 passed (30.9s)`** (`0` failed; WCAG 2.2 AA Axe checks green).
+  - `cargo test --workspace --quiet` → **`80 passed; 0 failed`** (`69` `farsi-draft-core` + `11` `src-tauri`).
+  - `pnpm test:unit` → **`26 passed; 0 failed`** (`12` suites).
+  - `pnpm audit:ui` → **`Audit PASSED | Files: 45 | P0: 0 | P1: 0 | P2: 0`**.
+  - `pnpm build` (`tsc && vite build`) → **`0` errors, `0` chunk warnings**.
+  - `pnpm test:e2e --reporter=line` → **`16 passed` + `1 passed (5.2s)`** after `addInitScript` fix on new crash-recovery test (`17/17` green; WCAG 2.2 AA Axe checks green).
 
 ## 3. Key Files & Symbols
-- **Modified (uncommitted):** `src/{App.tsx,i18n/messages.ts,ipc/studioTools.ts,editor/ScriptEditor.tsx,tutorial/tutorialSteps.ts}`, `src/components/{TopMenuBar,TopToolbar,StudioInspector,DialogueTunerDrawer,BreakdownReportModal,FormatAssistantModal,CommandPalette,StoryMapBar,SceneNavigator,ExportModal,SettingsModal}.tsx`, `tests/studio-expansion.test.ts`, `e2e/farsi-draft.spec.ts`, `HANDOFF.md`.
-- **Rust Core (`crates/farsi-draft-core/`):** `src/{fonts,model,settings,diff,persian,smart_type,pagination,analytics,storage}.rs`, `src/codecs/{pdf_typst,fdx,fountain,docx,markdown}.rs`, `templates/script.typ`.
-- **Tauri Shell (`src-tauri/`):** `src/{templates,commands,lib}.rs`, `tauri.conf.json`, `capabilities/default.json`.
+- **CI:** `.github/workflows/ci.yml`, `scripts/run-audit-ui.mjs`, `package.json`.
+- **Rust Core (`crates/farsi-draft-core/`):** `src/{fonts,pagination,storage}.rs`, `src/codecs/{pdf_typst,docx,fdx}.rs`, `templates/script.typ`.
+- **Tauri Shell (`src-tauri/`):** `src/{commands,lib}.rs`, `tauri.conf.json`.
+- **Frontend (`src/`):** `ipc/{types,client,browserFallback}.ts`, `hooks/useProjectSession.ts`, `components/StatusBar.tsx`, `i18n/messages.ts`, `App.tsx`, `styles/workbench.css`.
 
 ## 4. Open Issues / Blockers
-- **Stale Release Binary vs. Terminology Edits:** `target/release/farsi-draft.exe` (`51.16 MB`) reflects `45a579d` (does not yet include the uncommitted 23-term Persian copy updates). Rebuild with `pnpm tauri build --no-bundle` after committing.
-- **Unpushed Commit:** `45a579d` is local on `main` (1 commit ahead of `origin/main`).
+- **Stale Release Binary:** `target/release/farsi-draft.exe` still reflects pre-terminology `45a579d`. Rebuild with `pnpm tauri build --no-bundle` when ready to ship v0.8.0 desktop binary.
+- **Unpushed Commits:** Local `main` is ahead of `origin/main` (commits `45a579d` through v0.8.0).
 
 ## 5. Run / Test Commands
 Prepend Cargo bin in fresh PowerShell sessions: `$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"`
-- Rust workspace tests: `cargo test --workspace --quiet` *(note: recreates `target/debug` ~9.3 GB)*
-- Frontend unit tests: `npx --yes tsx --test tests/*.test.ts`
-- Bilingual UI audit: `node "C:/Users/keyva/.gemini/config/skills/building-bilingual-ui/scripts/audit-ui.mjs" src --tokens src/styles/tokens.dtcg.json`
+- Rust workspace tests: `cargo test --workspace --quiet`
+- Frontend unit tests: `pnpm test:unit`
+- Bilingual UI audit: `pnpm audit:ui`
 - Frontend build: `pnpm build`
-- E2E + Axe suite: `pnpm test:e2e`
+- E2E + Axe suite: `pnpm test:e2e --reporter=line`
 - Rebuild release binary: `pnpm tauri build --no-bundle`
 
 ## 6. Immediate Next Step
-Commit the 23-term Persian terminology pass (and optionally rebuild `target/release/farsi-draft.exe`), then start **v0.8** in a fresh chat with `@HANDOFF.md`: portable GitHub Actions CI + `tsx` devDependency, Typst pagination parity (let Typst own PDF breaks + `ttf-parser` metrics), tiered FDX/DOCX round-trip + zip-bomb guards, and rolling crash recovery for unsaved in-memory projects.
+Optionally rebuild `target/release/farsi-draft.exe` (`pnpm tauri build --no-bundle`) and push `main` (`git push`), or start **v0.9** planning in a fresh chat with `@HANDOFF.md` (e.g., true multi-page visual sheets in `PaginatedCanvasLayout.tsx`, live Typst SVG print preview, font-diagnostics banner in `ExportModal`/`SettingsModal`).

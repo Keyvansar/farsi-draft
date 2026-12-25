@@ -31,6 +31,7 @@ import type {
   ProductionTag,
   ProjectStateDto,
   ProjectTemplate,
+  RecoverySlotInfo,
   RevisionSet,
   ScriptAnalytics,
   ScriptBlock,
@@ -86,6 +87,7 @@ export function useProjectSession({
   const [activeElement, setActiveElement] = useState<ElementKind>("scene_heading");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [recoveryInfo, setRecoveryInfo] = useState<RecoverySlotInfo | null>(null);
 
   const docRef = useRef<ScriptDocument | null>(null);
   const templatesRef = useRef<TemplateDefinition[]>(templates);
@@ -149,14 +151,16 @@ export function useProjectSession({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [state, tplList, fontList] = await Promise.all([
+      const [state, tplList, fontList, pendingRecovery] = await Promise.all([
         ipc.getProjectState(),
         ipc.listTemplates().catch(() => [...BUILTIN_TEMPLATES]),
         ipc.listSystemFonts().catch(() => []),
+        ipc.checkRecovery().catch(() => null),
       ]);
       setTemplates(tplList);
       templatesRef.current = tplList;
       setFonts(fontList);
+      setRecoveryInfo(pendingRecovery);
       applyProjectState(state, tplList);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -189,8 +193,9 @@ export function useProjectSession({
       setPagination(next.pagination);
       setPreset(next.preset);
       if (next.template) setActiveTemplate(next.template);
-      dirtyRef.current = false;
-      setSaveStatus("saved");
+      dirtyRef.current = next.dirty;
+      setSaveStatus(next.dirty ? "draft" : "saved");
+      if (!next.dirty) setRecoveryInfo(null);
       setErrorMsg(null);
     } catch (err) {
       setSaveStatus("unsaved");
@@ -1027,10 +1032,34 @@ export function useProjectSession({
     [commitBlocksTransform]
   );
 
+  const handleRestoreRecovery = useCallback(async () => {
+    try {
+      const next = await ipc.restoreRecovery(recoveryInfo?.slot_id ?? null);
+      setRecoveryInfo(null);
+      applyProjectState(next);
+      showToast(t.recoveryRestoredToast);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  }, [applyProjectState, recoveryInfo, showToast, t.recoveryRestoredToast]);
+
+  const handleDiscardRecovery = useCallback(async () => {
+    try {
+      await ipc.discardRecovery();
+      setRecoveryInfo(null);
+      showToast(t.recoveryDiscardedToast);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  }, [showToast, t.recoveryDiscardedToast]);
+
   return {
     loading,
     errorMsg,
     setErrorMsg,
+    recoveryInfo,
+    handleRestoreRecovery,
+    handleDiscardRecovery,
     doc,
     docVersion,
     pagination,

@@ -14,6 +14,7 @@ import type {
   PdfExportOptions,
   ProjectStateDto,
   ProjectTemplate,
+  RecoverySlotInfo,
   ScriptAnalytics,
   ScriptBlock,
   ScriptDocument,
@@ -268,6 +269,24 @@ export const ipc = {
     return isTauriRuntime()
       ? invoke<AppSettings>("reset_app_settings")
       : getFallback().then((fb) => fb.resetAppSettings());
+  },
+
+  checkRecovery(): Promise<RecoverySlotInfo | null> {
+    return isTauriRuntime()
+      ? invoke<RecoverySlotInfo | null>("check_recovery")
+      : getFallback().then((fb) => fb.checkRecovery());
+  },
+
+  restoreRecovery(slotId?: string | null): Promise<ProjectStateDto> {
+    return isTauriRuntime()
+      ? invoke<ProjectStateDto>("restore_recovery", { slot_id: slotId ?? null })
+      : getFallback().then((fb) => fb.restoreRecovery(slotId));
+  },
+
+  discardRecovery(): Promise<void> {
+    return isTauriRuntime()
+      ? invoke<void>("discard_recovery")
+      : getFallback().then((fb) => fb.discardRecovery());
   },
 
   importWebFile(filename: string, content: string): Promise<ProjectStateDto> {

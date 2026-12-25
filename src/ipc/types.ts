@@ -541,3 +541,13 @@ export interface BreakdownReport {
 export type ExportFormat = "pdf" | "fdx" | "docx" | "fountain" | "md";
 export type ImportFormat = "fdx" | "fountain" | "docx" | "md";
 export type ProjectTemplate = "blank" | "sample_screenplay" | "sample_stage_play";
+
+export interface RecoverySlotInfo {
+  slot_id: string;
+  file_name: string;
+  doc_id: string;
+  title: string;
+  source_path: string | null;
+  saved_at_utc: string;
+  block_count: number;
+}

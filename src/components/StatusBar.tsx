@@ -7,7 +7,7 @@ import type {
 import type { Locale } from "../i18n/messages";
 import { ELEMENT_LABELS, formatNumber, MESSAGES } from "../i18n/messages";
 
-export type SaveStatus = "saved" | "saving" | "unsaved";
+export type SaveStatus = "saved" | "saving" | "unsaved" | "draft";
 
 export interface StatusBarProps {
   locale: Locale;
@@ -170,6 +170,8 @@ export function StatusBar({
             ? t.saved
             : saveStatus === "saving"
             ? t.saving
+            : saveStatus === "draft"
+            ? t.saveStatusDraft
             : t.unsaved}
         </span>
       </div>

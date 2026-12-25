@@ -1,7 +1,8 @@
 //! Portable single-file `.fdrst` SQLite persistence with v1->v2->v3 migration, FIFO snapshots, and pre-restore safety.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
@@ -15,6 +16,7 @@ use crate::model::{
 
 pub const SCHEMA_VERSION: i64 = 3;
 pub const MAX_SNAPSHOTS: usize = 50;
+pub const MAX_RECOVERY_SLOTS: usize = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -22,10 +24,206 @@ pub enum StorageError {
     Sqlite(#[from] rusqlite::Error),
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
     #[error("Not found: {0}")]
     NotFound(String),
     #[error("Invalid data: {0}")]
     InvalidData(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoverySlotInfo {
+    pub slot_id: String,
+    pub file_name: String,
+    pub doc_id: String,
+    pub title: String,
+    pub source_path: Option<String>,
+    pub saved_at_utc: String,
+    pub block_count: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryManifest {
+    pub schema_version: u32,
+    pub slots: Vec<RecoverySlotInfo>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecoveryStore {
+    dir: PathBuf,
+}
+
+impl RecoveryStore {
+    pub fn new(dir: impl AsRef<Path>) -> Self {
+        Self {
+            dir: dir.as_ref().to_path_buf(),
+        }
+    }
+
+    fn manifest_path(&self) -> PathBuf {
+        self.dir.join("recovery.json")
+    }
+
+    fn read_manifest(&self) -> RecoveryManifest {
+        let path = self.manifest_path();
+        let Ok(raw) = fs::read_to_string(&path) else {
+            return RecoveryManifest {
+                schema_version: 1,
+                slots: Vec::new(),
+            };
+        };
+        serde_json::from_str::<RecoveryManifest>(&raw).unwrap_or(RecoveryManifest {
+            schema_version: 1,
+            slots: Vec::new(),
+        })
+    }
+
+    fn write_manifest(&self, manifest: &RecoveryManifest) -> Result<(), StorageError> {
+        fs::create_dir_all(&self.dir)?;
+        let tmp = self.dir.join("recovery.json.tmp");
+        let target = self.manifest_path();
+        let data = serde_json::to_vec_pretty(manifest)?;
+        fs::write(&tmp, data)?;
+        if fs::rename(&tmp, &target).is_err() {
+            let _ = fs::remove_file(&target);
+            fs::rename(&tmp, &target)?;
+        }
+        Ok(())
+    }
+
+    fn remove_slot_files(&self, file_name: &str) {
+        let _ = fs::remove_file(self.dir.join(file_name));
+        let _ = fs::remove_file(self.dir.join(format!("{file_name}-wal")));
+        let _ = fs::remove_file(self.dir.join(format!("{file_name}-shm")));
+    }
+
+    pub fn write_checkpoint(
+        &self,
+        doc: &ScriptDocument,
+        source_path: Option<&Path>,
+    ) -> Result<RecoverySlotInfo, StorageError> {
+        fs::create_dir_all(&self.dir)?;
+        let slot_id = Uuid::new_v4().to_string();
+        let file_name = format!("slot-{slot_id}.fdrst");
+        let tmp_name = format!("slot-{slot_id}.fdrst.tmp");
+        let tmp_path = self.dir.join(&tmp_name);
+        let final_path = self.dir.join(&file_name);
+
+        // Flush WAL and switch to DELETE journal mode before dropping connection
+        // so Windows releases all file locks and produces a single self-contained file.
+        {
+            let mut store = ProjectStore::open(&tmp_path)?;
+            store.save_document(doc)?;
+            store
+                .conn
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;")?;
+        }
+        let _ = fs::remove_file(self.dir.join(format!("{tmp_name}-wal")));
+        let _ = fs::remove_file(self.dir.join(format!("{tmp_name}-shm")));
+
+        if fs::rename(&tmp_path, &final_path).is_err() {
+            let _ = fs::remove_file(&final_path);
+            fs::rename(&tmp_path, &final_path)?;
+        }
+
+        let title = {
+            let trimmed = doc.title_page.title.trim();
+            if trimmed.is_empty() {
+                "بدون عنوان".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        };
+
+        let info = RecoverySlotInfo {
+            slot_id,
+            file_name,
+            doc_id: doc.id.clone(),
+            title,
+            source_path: source_path.map(|p| p.to_string_lossy().to_string()),
+            saved_at_utc: Utc::now().to_rfc3339(),
+            block_count: doc.blocks.len(),
+        };
+
+        let mut manifest = self.read_manifest();
+        manifest.schema_version = 1;
+        manifest.slots.insert(0, info.clone());
+        if manifest.slots.len() > MAX_RECOVERY_SLOTS {
+            let evicted = manifest.slots.split_off(MAX_RECOVERY_SLOTS);
+            for old in evicted {
+                self.remove_slot_files(&old.file_name);
+            }
+        }
+        self.write_manifest(&manifest)?;
+        Ok(info)
+    }
+
+    pub fn latest_checkpoint(&self) -> Result<Option<RecoverySlotInfo>, StorageError> {
+        let manifest = self.read_manifest();
+        for slot in manifest.slots {
+            if self.dir.join(&slot.file_name).is_file() {
+                return Ok(Some(slot));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn load_checkpoint(
+        &self,
+        slot_id: Option<&str>,
+    ) -> Result<(RecoverySlotInfo, ScriptDocument), StorageError> {
+        let manifest = self.read_manifest();
+        let candidates: Vec<RecoverySlotInfo> = match slot_id {
+            Some(target_id) => {
+                let mut ordered = Vec::new();
+                if let Some(pos) = manifest.slots.iter().position(|s| s.slot_id == target_id) {
+                    ordered.push(manifest.slots[pos].clone());
+                }
+                for s in manifest.slots {
+                    if s.slot_id != target_id {
+                        ordered.push(s);
+                    }
+                }
+                ordered
+            }
+            None => manifest.slots,
+        };
+
+        for slot in candidates {
+            let path = self.dir.join(&slot.file_name);
+            if !path.is_file() {
+                continue;
+            }
+            if let Ok(store) = ProjectStore::open_existing(&path) {
+                if let Ok(doc) = store.load_document() {
+                    return Ok((slot, doc));
+                }
+            }
+        }
+
+        Err(StorageError::NotFound(
+            "no valid recovery checkpoint found".into(),
+        ))
+    }
+
+    pub fn clear_all(&self) -> Result<(), StorageError> {
+        let manifest = self.read_manifest();
+        for slot in manifest.slots {
+            self.remove_slot_files(&slot.file_name);
+        }
+        let _ = fs::remove_file(self.manifest_path());
+        let _ = fs::remove_file(self.dir.join("recovery.json.tmp"));
+        if let Ok(entries) = fs::read_dir(&self.dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with("slot-") && name.contains(".fdrst") {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1387,5 +1585,42 @@ mod tests {
         store.save_document(&doc).expect("save v3");
         let loaded = store.load_document().expect("load v3");
         assert_eq!(loaded, doc);
+    }
+
+    #[test]
+    fn recovery_store_rolling_ring_evicts_beyond_three_and_falls_back_on_corrupt_latest() {
+        let dir = std::env::temp_dir().join(format!("farsi_draft_rec_{}", Uuid::new_v4()));
+        let rec = RecoveryStore::new(&dir);
+
+        let mut infos = Vec::new();
+        for i in 1..=4 {
+            let mut doc = crate::model::blank_document(
+                ScriptMode::Screenplay,
+                LayoutStyle::FinalDraftRtlBlock,
+            );
+            doc.id = format!("doc-{i}");
+            doc.title_page.title = format!("نسخه {i}");
+            infos.push(rec.write_checkpoint(&doc, None).expect("write checkpoint"));
+        }
+
+        // Oldest slot (#1) must be evicted and removed from disk.
+        assert!(!dir.join(&infos[0].file_name).exists());
+        assert!(dir.join(&infos[3].file_name).exists());
+
+        let manifest = rec.read_manifest();
+        assert_eq!(manifest.slots.len(), MAX_RECOVERY_SLOTS);
+        assert_eq!(manifest.slots[0].title, "نسخه 4");
+
+        // Corrupt newest slot (#4); load_checkpoint(None) must fall back cleanly to #3.
+        fs::write(dir.join(&infos[3].file_name), b"not-a-valid-sqlite-db").unwrap();
+        let (loaded_info, loaded_doc) = rec
+            .load_checkpoint(None)
+            .expect("should fall back to slot #3");
+        assert_eq!(loaded_info.slot_id, infos[2].slot_id);
+        assert_eq!(loaded_doc.title_page.title, "نسخه 3");
+
+        rec.clear_all().expect("clear recovery");
+        assert!(rec.latest_checkpoint().expect("latest after clear").is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

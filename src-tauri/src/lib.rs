@@ -15,16 +15,18 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let (store, settings_path) = match app.path().app_data_dir() {
+            let (store, settings_path, recovery_dir) = match app.path().app_data_dir() {
                 Ok(dir) => {
                     let s_path = dir.join("settings.json");
-                    (TemplateStore::open_in_dir(dir), Some(s_path))
+                    let r_dir = dir.join("recovery");
+                    (TemplateStore::open_in_dir(dir), Some(s_path), Some(r_dir))
                 }
-                Err(_) => (TemplateStore::in_memory(), None),
+                Err(_) => (TemplateStore::in_memory(), None, None),
             };
-            app.manage(Mutex::new(ProjectSession::with_stores(
+            app.manage(Mutex::new(ProjectSession::with_app_stores(
                 store,
                 settings_path,
+                recovery_dir,
             )));
             Ok(())
         })
@@ -56,6 +58,9 @@ pub fn run() {
             commands::get_app_settings,
             commands::update_app_settings,
             commands::reset_app_settings,
+            commands::check_recovery,
+            commands::restore_recovery,
+            commands::discard_recovery,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Farsi Draft");

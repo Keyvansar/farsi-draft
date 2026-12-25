@@ -635,3 +635,79 @@ test("Production Suite: Mode-Aware Tags, Breakdown Report, Format Assistant, Con
   await exportDialog.getByRole("button", { name: "بستن" }).first().click();
 });
 
+test("Crash recovery banner restores unsaved draft and passes WCAG 2.2 AA", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const payload = {
+      slot: {
+        slot_id: "slot-test-1",
+        file_name: "slot-test-1.fdrst",
+        doc_id: "doc-recovered",
+        title: "پیش‌نویس نجات‌یافته",
+        source_path: null,
+        saved_at_utc: "2026-12-25T00:00:00Z",
+        block_count: 2,
+      },
+      document: {
+        id: "doc-recovered",
+        mode: "screenplay",
+        layout_style: "final_draft_rtl_block",
+        font_preset: "vazirmatn",
+        paper_size: "a4",
+        watermark_text: null,
+        title_page: {
+          title: "پیش‌نویس نجات‌یافته",
+          subtitle: null,
+          author: "سارا",
+          adaptor_or_translator: null,
+          contact: null,
+          draft_date: null,
+          copyright_note: null,
+          cast_list: null,
+          notes: null,
+        },
+        blocks: [
+          {
+            id: "rec-s1",
+            kind: "scene_heading",
+            text: "داخلی. استودیو - شب",
+          },
+          {
+            id: "rec-d1",
+            kind: "dialogue",
+            text: "این دیالوگ از نسخه بازیابی شده بازگشت.",
+          },
+        ],
+        beats: [],
+        custom_smart_type: [],
+        script_direction: "rtl",
+        template_id: "final_draft_rtl_block",
+        custom_template: null,
+        notes: [],
+        revisions: [],
+        active_revision_id: null,
+        scenes_locked: false,
+        tags: [],
+        tag_categories: null,
+        continuation_config: null,
+      },
+    };
+    localStorage.setItem("farsi-draft:recovery:v1", JSON.stringify(payload));
+  });
+
+  await page.reload();
+  const banner = page.locator(".recovery-banner");
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("پیش‌نویس نجات‌یافته");
+
+  const axe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([]);
+
+  await banner.getByRole("button", { name: "بازیابی پیش‌نویس" }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.locator(".script-prosemirror")).toContainText(
+    "این دیالوگ از نسخه بازیابی شده بازگشت."
+  );
+});
+
