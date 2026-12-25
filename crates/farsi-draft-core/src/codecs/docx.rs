@@ -4,20 +4,74 @@ use std::io::{Cursor, Read, Write};
 
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::codecs::CodecError;
 use crate::model::{
-    default_template_id_for_layout, DialogueLayout, ElementKind, ElementStyleSpec, InlineMark,
-    LayoutStyle, PaperSize, ScriptBlock, ScriptDirection, ScriptDocument, ScriptMode,
+    default_template_id_for_layout, BlockDirection, DialogueLayout, ElementKind, ElementStyleSpec,
+    InlineMark, LayoutStyle, PaperSize, ScriptBlock, ScriptDirection, ScriptDocument, ScriptMode,
     TemplateDefinition, TextAlign, TextSpan, TitlePage,
 };
 
 const MAX_DOCX_ENTRIES: usize = 256;
+const MAX_DOCX_COMPRESSED_BYTES: usize = 20 * 1024 * 1024;
 const MAX_DOCX_UNCOMPRESSED_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_DOCX_METADATA_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_DOCX_RATIO_FLOOR_BYTES: u64 = 1024 * 1024;
+const MAX_DOCX_COMPRESSION_RATIO: u64 = 100;
 const MAX_XML_DEPTH: usize = 64;
+const DOCX_SIDECAR_PART: &str = "farsi-draft/metadata.json";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct DocxFarsiDraftSidecar {
+    version: u32,
+    content_fingerprint: u64,
+    document: ScriptDocument,
+}
+
+fn fnv1a_update(hash: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *hash ^= u64::from(b);
+        *hash = hash.wrapping_mul(0x100000001b3);
+    }
+}
+
+fn hash_block_for_fingerprint(hash: &mut u64, block: &ScriptBlock) {
+    fnv1a_update(hash, style_id(block.kind).as_bytes());
+    fnv1a_update(hash, &[0x1f]);
+    let normalized = if block.kind == ElementKind::Character {
+        block.text.trim().trim_end_matches(':').trim()
+    } else {
+        block.text.trim()
+    };
+    fnv1a_update(hash, normalized.as_bytes());
+    fnv1a_update(hash, &[0x1e]);
+    if block.kind == ElementKind::DualDialogue {
+        if let Some(ref cols) = block.dual_columns {
+            for b in &cols.0 {
+                hash_block_for_fingerprint(hash, b);
+            }
+            fnv1a_update(hash, &[0x1d]);
+            for b in &cols.1 {
+                hash_block_for_fingerprint(hash, b);
+            }
+        }
+    }
+}
+
+fn blocks_content_fingerprint(blocks: &[ScriptBlock]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for block in blocks {
+        if block.kind == ElementKind::GhostBeat || block.omitted {
+            continue;
+        }
+        hash_block_for_fingerprint(&mut hash, block);
+    }
+    hash
+}
 
 fn mm_to_twips(mm: f32) -> i64 {
     (f64::from(mm) * 1440.0 / 25.4).round() as i64
@@ -591,7 +645,7 @@ fn write_document_xml(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
     let mut i = 0usize;
     while i < doc.blocks.len() {
         let block = &doc.blocks[i];
-        if block.kind == ElementKind::GhostBeat {
+        if block.kind == ElementKind::GhostBeat || block.omitted {
             i += 1;
             continue;
         }
@@ -811,11 +865,19 @@ pub fn export_docx(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
     let tpl = doc.effective_template();
     let styles_xml = write_styles_xml(&tpl, doc.script_direction)?;
     let document_xml = write_document_xml(doc)?;
+    let sidecar = DocxFarsiDraftSidecar {
+        version: 1,
+        content_fingerprint: blocks_content_fingerprint(&doc.blocks),
+        document: doc.clone(),
+    };
+    let sidecar_json = serde_json::to_vec(&sidecar)
+        .map_err(|e| CodecError::Xml(format!("failed to serialize DOCX sidecar: {e}")))?;
 
     let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="json" ContentType="application/json"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 </Types>"#;
@@ -835,12 +897,13 @@ pub fn export_docx(doc: &ScriptDocument) -> Result<Vec<u8>, CodecError> {
         let mut zip = ZipWriter::new(&mut cursor);
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-        let files: [(&str, &[u8]); 5] = [
+        let files: [(&str, &[u8]); 6] = [
             ("[Content_Types].xml", content_types.as_bytes()),
             ("_rels/.rels", rels.as_bytes()),
             ("word/_rels/document.xml.rels", doc_rels.as_bytes()),
             ("word/styles.xml", &styles_xml),
             ("word/document.xml", &document_xml),
+            (DOCX_SIDECAR_PART, &sidecar_json),
         ];
 
         for (name, data) in files {
@@ -869,6 +932,12 @@ fn attr_val(e: &BytesStart<'_>, name: &str) -> Result<Option<String>, CodecError
 }
 
 pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
+    if bytes.len() > MAX_DOCX_COMPRESSED_BYTES {
+        return Err(CodecError::SecurityViolation(
+            "DOCX archive exceeds 20 MB compressed limit".into(),
+        ));
+    }
+
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| CodecError::Zip(e.to_string()))?;
 
@@ -878,12 +947,17 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
         )));
     }
 
-    let mut total_uncompressed: u64 = 0;
+    // Stream-decompress every entry to enforce true uncompressed byte & compression ratio caps.
+    let mut total_actual_uncompressed: u64 = 0;
+    let mut doc_xml_bytes: Option<Vec<u8>> = None;
+    let mut sidecar_bytes: Option<Vec<u8>> = None;
+    let mut chunk = [0u8; 8192];
+
     for i in 0..archive.len() {
-        let entry = archive
+        let mut entry = archive
             .by_index(i)
             .map_err(|e| CodecError::Zip(e.to_string()))?;
-        let raw_name = entry.name();
+        let raw_name = entry.name().to_string();
         if entry.enclosed_name().is_none()
             || raw_name.contains("..")
             || raw_name.starts_with('/')
@@ -893,29 +967,58 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                 "zip-slip path traversal detected: {raw_name}"
             )));
         }
-        total_uncompressed = total_uncompressed.saturating_add(entry.size());
-        if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES {
-            return Err(CodecError::SecurityViolation(
-                "uncompressed DOCX archive exceeds 20 MB limit".into(),
-            ));
+
+        let is_doc_xml = raw_name == "word/document.xml";
+        let is_sidecar = raw_name == DOCX_SIDECAR_PART;
+        let mut captured = if is_doc_xml || is_sidecar {
+            Some(Vec::new())
+        } else {
+            None
+        };
+
+        loop {
+            let n = entry.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            total_actual_uncompressed = total_actual_uncompressed.saturating_add(n as u64);
+            if total_actual_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES {
+                return Err(CodecError::SecurityViolation(
+                    "uncompressed DOCX archive exceeds 20 MB limit".into(),
+                ));
+            }
+            if let Some(ref mut buf) = captured {
+                if is_sidecar && (buf.len() as u64).saturating_add(n as u64) > MAX_DOCX_METADATA_BYTES
+                {
+                    captured = None; // ignore oversized optional sidecar
+                } else {
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+            }
+        }
+
+        if is_doc_xml {
+            doc_xml_bytes = captured;
+        } else if is_sidecar {
+            sidecar_bytes = captured;
         }
     }
 
-    let doc_xml = {
-        let entry = archive
-            .by_name("word/document.xml")
-            .map_err(|e| CodecError::Zip(format!("missing word/document.xml: {e}")))?;
-        let mut buf = Vec::new();
-        entry
-            .take(MAX_DOCX_UNCOMPRESSED_BYTES + 1)
-            .read_to_end(&mut buf)?;
-        if buf.len() as u64 > MAX_DOCX_UNCOMPRESSED_BYTES {
-            return Err(CodecError::SecurityViolation(
-                "word/document.xml exceeds 20 MB limit".into(),
-            ));
-        }
-        String::from_utf8(buf).map_err(|e| CodecError::Xml(e.to_string()))?
-    };
+    if total_actual_uncompressed > MAX_DOCX_RATIO_FLOOR_BYTES
+        && total_actual_uncompressed
+            > (bytes.len() as u64)
+                .max(1)
+                .saturating_mul(MAX_DOCX_COMPRESSION_RATIO)
+    {
+        return Err(CodecError::SecurityViolation(
+            "DOCX compression ratio exceeds safe limit (possible zip bomb)".into(),
+        ));
+    }
+
+    let doc_xml = String::from_utf8(
+        doc_xml_bytes.ok_or_else(|| CodecError::Zip("missing word/document.xml".into()))?,
+    )
+    .map_err(|e| CodecError::Xml(e.to_string()))?;
 
     let upper = doc_xml.to_ascii_uppercase();
     if upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY") {
@@ -939,18 +1042,40 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
         notes: None,
     };
     let mut blocks: Vec<ScriptBlock> = Vec::new();
+    let mut block_bidi_flags: Vec<(bool, Option<bool>)> = Vec::new();
 
     let mut depth: usize = 0;
     let mut in_table = false;
     let mut table_caption = String::new();
-    let mut table_cols: Vec<Vec<ScriptBlock>> = Vec::new();
-    let mut current_cell: Option<Vec<ScriptBlock>> = None;
+    let mut table_cols: Vec<Vec<(ScriptBlock, bool, Option<bool>)>> = Vec::new();
+    let mut current_cell: Option<Vec<(ScriptBlock, bool, Option<bool>)>> = None;
+
+    let mut in_sect_pr = false;
+    let mut saw_sect_pr = false;
+    let mut sect_has_bidi = false;
 
     let mut in_p = false;
+    let mut in_ppr = false;
+    let mut p_saw_ppr = false;
+    let mut p_has_bidi: Option<bool> = None;
+
+    let mut in_r = false;
+    let mut in_rpr = false;
+    let mut r_bold = false;
+    let mut r_italic = false;
+    let mut r_underline = false;
+    let mut r_highlight = false;
+    let mut r_text = String::new();
+    let mut p_runs: Vec<TextSpan> = Vec::new();
+
     let mut in_t = false;
     let mut p_style = String::new();
     let mut p_text = String::new();
     let mut p_has_page_break = false;
+
+    let bool_attr_on = |val: Option<String>| -> bool {
+        !matches!(val.as_deref(), Some("0") | Some("false"))
+    };
 
     loop {
         match reader.read_event() {
@@ -967,6 +1092,15 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                     )));
                 }
                 match e.name().as_ref() {
+                    b"w:sectPr" => {
+                        in_sect_pr = true;
+                        saw_sect_pr = true;
+                    }
+                    b"w:bidi" if in_sect_pr => {
+                        if bool_attr_on(attr_val(&e, "w:val")?) {
+                            sect_has_bidi = true;
+                        }
+                    }
                     b"w:tbl" => {
                         in_table = true;
                         table_caption.clear();
@@ -982,20 +1116,59 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                     }
                     b"w:p" => {
                         in_p = true;
+                        in_ppr = false;
+                        p_saw_ppr = false;
+                        p_has_bidi = None;
+                        in_r = false;
+                        in_rpr = false;
+                        p_runs.clear();
                         p_style.clear();
                         p_text.clear();
                         p_has_page_break = false;
+                    }
+                    b"w:pPr" if in_p => {
+                        in_ppr = true;
+                        p_saw_ppr = true;
+                    }
+                    b"w:bidi" if in_ppr => {
+                        p_has_bidi = Some(bool_attr_on(attr_val(&e, "w:val")?));
                     }
                     b"w:pStyle" if in_p => {
                         if let Some(val) = attr_val(&e, "w:val")? {
                             p_style = val;
                         }
                     }
+                    b"w:r" if in_p => {
+                        in_r = true;
+                        in_rpr = false;
+                        r_bold = false;
+                        r_italic = false;
+                        r_underline = false;
+                        r_highlight = false;
+                        r_text.clear();
+                    }
+                    b"w:rPr" if in_r => in_rpr = true,
+                    b"w:b" if in_rpr => r_bold = bool_attr_on(attr_val(&e, "w:val")?),
+                    b"w:i" if in_rpr => r_italic = bool_attr_on(attr_val(&e, "w:val")?),
+                    b"w:u" if in_rpr => {
+                        r_underline = attr_val(&e, "w:val")?.as_deref() != Some("none");
+                    }
+                    b"w:highlight" if in_rpr => {
+                        r_highlight = attr_val(&e, "w:val")?.as_deref() != Some("none");
+                    }
                     b"w:t" if in_p => in_t = true,
                     _ => {}
                 }
             }
             Ok(Event::Empty(e)) => match e.name().as_ref() {
+                b"w:bidi" if in_sect_pr => {
+                    if bool_attr_on(attr_val(&e, "w:val")?) {
+                        sect_has_bidi = true;
+                    }
+                }
+                b"w:bidi" if in_ppr => {
+                    p_has_bidi = Some(bool_attr_on(attr_val(&e, "w:val")?));
+                }
                 b"w:tblCaption" if in_table => {
                     if let Some(val) = attr_val(&e, "w:val")? {
                         table_caption = val;
@@ -1005,6 +1178,14 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                     if let Some(val) = attr_val(&e, "w:val")? {
                         p_style = val;
                     }
+                }
+                b"w:b" if in_rpr => r_bold = bool_attr_on(attr_val(&e, "w:val")?),
+                b"w:i" if in_rpr => r_italic = bool_attr_on(attr_val(&e, "w:val")?),
+                b"w:u" if in_rpr => {
+                    r_underline = attr_val(&e, "w:val")?.as_deref() != Some("none");
+                }
+                b"w:highlight" if in_rpr => {
+                    r_highlight = attr_val(&e, "w:val")?.as_deref() != Some("none");
                 }
                 b"w:br" if in_p => {
                     if attr_val(&e, "w:type")?.as_deref() == Some("page") {
@@ -1017,25 +1198,69 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                 let s = t
                     .unescape()
                     .map_err(|err| CodecError::Xml(err.to_string()))?;
-                p_text.push_str(&s);
+                if in_r {
+                    r_text.push_str(&s);
+                } else {
+                    p_text.push_str(&s);
+                }
             }
             Ok(Event::End(e)) => {
                 depth = depth.saturating_sub(1);
                 match e.name().as_ref() {
+                    b"w:sectPr" => in_sect_pr = false,
+                    b"w:pPr" => in_ppr = false,
+                    b"w:rPr" => in_rpr = false,
                     b"w:t" => in_t = false,
+                    b"w:r" if in_r => {
+                        in_r = false;
+                        if !r_text.is_empty() {
+                            let mut marks = Vec::new();
+                            if r_bold {
+                                marks.push(InlineMark::Bold);
+                            }
+                            if r_italic {
+                                marks.push(InlineMark::Italic);
+                            }
+                            if r_underline {
+                                marks.push(InlineMark::Underline);
+                            }
+                            if r_highlight {
+                                marks.push(InlineMark::Highlight);
+                            }
+                            p_text.push_str(&r_text);
+                            p_runs.push(TextSpan {
+                                text: std::mem::take(&mut r_text),
+                                marks,
+                            });
+                        }
+                    }
                     b"w:p" if in_p => {
                         in_p = false;
                         if p_has_page_break && p_text.is_empty() {
                             continue;
                         }
+                        let spans = if p_runs.iter().any(|s| !s.marks.is_empty()) {
+                            Some(std::mem::take(&mut p_runs))
+                        } else {
+                            p_runs.clear();
+                            None
+                        };
+                        let saw_ppr = p_saw_ppr;
+                        let bidi_flag = p_has_bidi;
+
                         if in_table {
                             if let Some(ref mut cell) = current_cell {
-                                cell.push(ScriptBlock {
-                                    id: Uuid::new_v4().to_string(),
-                                    kind: kind_from_style_id(&p_style),
-                                    text: std::mem::take(&mut p_text),
-                                    ..Default::default()
-                                });
+                                cell.push((
+                                    ScriptBlock {
+                                        id: Uuid::new_v4().to_string(),
+                                        kind: kind_from_style_id(&p_style),
+                                        text: std::mem::take(&mut p_text),
+                                        spans,
+                                        ..Default::default()
+                                    },
+                                    saw_ppr,
+                                    bidi_flag,
+                                ));
                             }
                             continue;
                         }
@@ -1053,6 +1278,35 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                             "FDCopyright" => {
                                 title_page.copyright_note = Some(std::mem::take(&mut p_text))
                             }
+                            "FDCast" => {
+                                let line = std::mem::take(&mut p_text);
+                                let trimmed = line.trim();
+                                if !trimmed.is_empty()
+                                    && trimmed != "شخصیت‌ها:"
+                                    && trimmed != "Cast:"
+                                {
+                                    match title_page.cast_list {
+                                        Some(ref mut existing) => {
+                                            existing.push('\n');
+                                            existing.push_str(trimmed);
+                                        }
+                                        None => title_page.cast_list = Some(trimmed.to_string()),
+                                    }
+                                }
+                            }
+                            "FDNotes" => {
+                                let line = std::mem::take(&mut p_text);
+                                let trimmed = line.trim();
+                                if !trimmed.is_empty() {
+                                    match title_page.notes {
+                                        Some(ref mut existing) => {
+                                            existing.push('\n');
+                                            existing.push_str(trimmed);
+                                        }
+                                        None => title_page.notes = Some(trimmed.to_string()),
+                                    }
+                                }
+                            }
                             _ => {
                                 let text = std::mem::take(&mut p_text);
                                 if text.is_empty() && p_style.is_empty() {
@@ -1062,8 +1316,10 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                                     id: Uuid::new_v4().to_string(),
                                     kind: kind_from_style_id(&p_style),
                                     text,
+                                    spans,
                                     ..Default::default()
                                 });
+                                block_bidi_flags.push((saw_ppr, bidi_flag));
                             }
                         }
                     }
@@ -1076,26 +1332,34 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                         in_table = false;
                         if table_cols.len() >= 2 {
                             let mut cols = std::mem::take(&mut table_cols);
-                            let col1 = cols.remove(1);
-                            let col0 = cols.remove(0);
+                            let col1_raw = cols.remove(1);
+                            let col0_raw = cols.remove(0);
                             // Distinguish InlineHangingColumn speaker+dialogue rows from DualDialogue.
                             let looks_like_hanging = table_caption == "farsi-draft:inline-hanging"
                                 || (table_caption != "farsi-draft:dual-dialogue"
-                                    && col0.len() == 1
-                                    && col0[0].kind == ElementKind::Character
-                                    && col1.iter().all(|b| {
+                                    && col0_raw.len() == 1
+                                    && col0_raw[0].0.kind == ElementKind::Character
+                                    && col1_raw.iter().all(|(b, _, _)| {
                                         matches!(
                                             b.kind,
                                             ElementKind::Dialogue | ElementKind::Parenthetical
                                         )
                                     }));
                             if looks_like_hanging {
-                                for mut b in col0 {
+                                for (mut b, saw_ppr, bidi_flag) in col0_raw {
                                     b.text = b.text.trim_end_matches(':').trim().to_string();
                                     blocks.push(b);
+                                    block_bidi_flags.push((saw_ppr, bidi_flag));
                                 }
-                                blocks.extend(col1);
+                                for (b, saw_ppr, bidi_flag) in col1_raw {
+                                    blocks.push(b);
+                                    block_bidi_flags.push((saw_ppr, bidi_flag));
+                                }
                             } else {
+                                let col0: Vec<ScriptBlock> =
+                                    col0_raw.into_iter().map(|(b, _, _)| b).collect();
+                                let col1: Vec<ScriptBlock> =
+                                    col1_raw.into_iter().map(|(b, _, _)| b).collect();
                                 blocks.push(ScriptBlock {
                                     id: Uuid::new_v4().to_string(),
                                     kind: ElementKind::DualDialogue,
@@ -1103,6 +1367,7 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
                                     dual_columns: Some(Box::new((col0, col1))),
                                     ..Default::default()
                                 });
+                                block_bidi_flags.push((false, None));
                             }
                         }
                     }
@@ -1115,7 +1380,27 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
         }
     }
 
-    Ok(ScriptDocument {
+    let script_direction = if !saw_sect_pr || sect_has_bidi {
+        ScriptDirection::Rtl
+    } else {
+        ScriptDirection::Ltr
+    };
+
+    for (block, (saw_ppr, bidi_flag)) in blocks.iter_mut().zip(block_bidi_flags) {
+        if block.kind == ElementKind::DualDialogue {
+            continue;
+        }
+        block.dir = match bidi_flag {
+            Some(true) => Some(BlockDirection::Rtl),
+            Some(false) => Some(BlockDirection::Ltr),
+            None if saw_ppr && script_direction == ScriptDirection::Rtl => {
+                Some(BlockDirection::Ltr)
+            }
+            None => None,
+        };
+    }
+
+    let mut tier1_doc = ScriptDocument {
         id: Uuid::new_v4().to_string(),
         mode: ScriptMode::Screenplay,
         layout_style: LayoutStyle::FinalDraftRtlBlock,
@@ -1123,10 +1408,38 @@ pub fn import_docx(bytes: &[u8]) -> Result<ScriptDocument, CodecError> {
         paper_size: PaperSize::A4,
         title_page,
         blocks,
-        script_direction: ScriptDirection::Rtl,
+        script_direction,
         template_id: default_template_id_for_layout(LayoutStyle::FinalDraftRtlBlock).into(),
         ..Default::default()
-    })
+    };
+
+    // Tier 2 lossless reconciliation when Farsi Draft sidecar matches visible content.
+    if let Some(raw_sidecar) = sidecar_bytes {
+        if let Ok(sidecar) = serde_json::from_slice::<DocxFarsiDraftSidecar>(&raw_sidecar) {
+            let parsed_fp = blocks_content_fingerprint(&tier1_doc.blocks);
+            if parsed_fp == sidecar.content_fingerprint {
+                return Ok(sidecar.document);
+            }
+            // External Word edit detected: preserve edited Tier-1 text while keeping document settings.
+            let meta = sidecar.document;
+            tier1_doc.mode = meta.mode;
+            tier1_doc.layout_style = meta.layout_style;
+            tier1_doc.font_preset = meta.font_preset;
+            tier1_doc.paper_size = meta.paper_size;
+            tier1_doc.script_direction = meta.script_direction;
+            tier1_doc.template_id = meta.template_id;
+            tier1_doc.custom_template = meta.custom_template;
+            tier1_doc.watermark_text = meta.watermark_text;
+            tier1_doc.custom_smart_type = meta.custom_smart_type;
+            tier1_doc.revisions = meta.revisions;
+            tier1_doc.active_revision_id = meta.active_revision_id;
+            tier1_doc.tag_categories = meta.tag_categories;
+            tier1_doc.continuation_config = meta.continuation_config;
+            tier1_doc.scenes_locked = meta.scenes_locked;
+        }
+    }
+
+    Ok(tier1_doc)
 }
 
 #[cfg(test)]
@@ -1336,5 +1649,150 @@ mod tests {
             import_docx(&xxe_buf.into_inner()),
             Err(CodecError::SecurityViolation(_))
         ));
+    }
+
+    #[test]
+    fn docx_rejects_high_compression_ratio_zip_bomb() {
+        let zeros = vec![0u8; 2 * 1024 * 1024];
+        let mut bomb_buf = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut bomb_buf);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("word/document.xml", opts).unwrap();
+            zip.write_all(b"<w:document/>").unwrap();
+            zip.start_file("word/media/bomb.bin", opts).unwrap();
+            zip.write_all(&zeros).unwrap();
+            zip.finish().unwrap();
+        }
+        let err = import_docx(&bomb_buf.into_inner()).expect_err("zip bomb must be rejected");
+        assert!(matches!(err, CodecError::SecurityViolation(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn docx_tiered_lossless_round_trip_preserves_studio_metadata_and_handles_word_edits() {
+        use crate::model::{ProductionTag, RevisionSet, ScriptNote};
+
+        let mut doc = sample_doc();
+        doc.layout_style = LayoutStyle::IranianClassicInline;
+        doc.template_id = "iranian_classic_inline".into();
+        doc.title_page.cast_list = Some("سارا: راوی\nرضا: دوست".into());
+        doc.title_page.notes = Some("یادداشت کارگردان".into());
+        doc.revisions.push(RevisionSet {
+            id: "rev-1".into(),
+            name: "بازنویسی اول".into(),
+            color: "#2B6CB0".into(),
+            date_label: "۱۴۰۵/۱۰/۰۱".into(),
+        });
+        doc.active_revision_id = Some("rev-1".into());
+        doc.notes.push(ScriptNote {
+            id: "note-1".into(),
+            block_id: "b5".into(),
+            color: "brass".into(),
+            body: "کوتاه‌تر شود".into(),
+            resolved: false,
+            created_at_utc: "2026-12-25T00:00:00Z".into(),
+        });
+        doc.tags.push(ProductionTag {
+            id: "tag-1".into(),
+            block_id: "b2".into(),
+            category_id: "prop".into(),
+            label: "میز".into(),
+            start_char: 0,
+            end_char: 3,
+        });
+        doc.blocks[5].spans = Some(vec![
+            TextSpan {
+                text: "باید ".into(),
+                marks: vec![InlineMark::Bold],
+            },
+            TextSpan {
+                text: "همین الان برویم.".into(),
+                marks: vec![InlineMark::Italic],
+            },
+        ]);
+        doc.blocks[5].alternates = Some(vec!["نسخه جایگزین دیالوگ".into()]);
+        let mut en_blk = blk("en1", ElementKind::Dialogue, "English line.");
+        en_blk.dir = Some(BlockDirection::Ltr);
+        doc.blocks.push(en_blk);
+        doc.blocks.push(blk("gb1", ElementKind::GhostBeat, "ضرباهنگ مخفی"));
+        let mut om_blk = blk("om1", ElementKind::Action, "صحنه حذف‌شده");
+        om_blk.omitted = true;
+        doc.blocks.push(om_blk);
+
+        // Tier 2: lossless full round-trip via sidecar.
+        let bytes = export_docx(&doc).expect("export docx");
+        let lossless = import_docx(&bytes).expect("import lossless docx");
+        assert_eq!(lossless.revisions.len(), 1);
+        assert_eq!(lossless.active_revision_id.as_deref(), Some("rev-1"));
+        assert_eq!(lossless.notes.len(), 1);
+        assert_eq!(lossless.tags.len(), 1);
+        assert_eq!(lossless.blocks.len(), doc.blocks.len());
+        assert_eq!(
+            lossless.blocks[5].alternates.as_deref(),
+            Some(&["نسخه جایگزین دیالوگ".to_string()][..])
+        );
+        assert!(lossless.blocks.iter().any(|b| b.kind == ElementKind::GhostBeat));
+        assert!(lossless.blocks.iter().any(|b| b.omitted));
+
+        // Tier 1: strip sidecar and verify Word interop preserves cast/notes, spans, dir, hanging.
+        let rebuild_zip = |strip_sidecar: bool, replace_text: Option<(&str, &str)>| -> Vec<u8> {
+            let mut src = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+            let mut out = Cursor::new(Vec::new());
+            {
+                let mut zw = ZipWriter::new(&mut out);
+                let opts =
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+                for idx in 0..src.len() {
+                    let mut entry = src.by_index(idx).unwrap();
+                    let name = entry.name().to_string();
+                    if strip_sidecar && name == DOCX_SIDECAR_PART {
+                        continue;
+                    }
+                    let mut data = Vec::new();
+                    entry.read_to_end(&mut data).unwrap();
+                    if name == "word/document.xml" {
+                        if let Some((from, to)) = replace_text {
+                            let s = String::from_utf8(data).unwrap().replace(from, to);
+                            data = s.into_bytes();
+                        }
+                    }
+                    zw.start_file(&name, opts).unwrap();
+                    zw.write_all(&data).unwrap();
+                }
+                zw.finish().unwrap();
+            }
+            out.into_inner()
+        };
+
+        let tier1 = import_docx(&rebuild_zip(true, None)).expect("import tier1");
+        assert_eq!(tier1.title_page.cast_list.as_deref(), Some("سارا: راوی\nرضا: دوست"));
+        assert_eq!(tier1.title_page.notes.as_deref(), Some("یادداشت کارگردان"));
+        assert!(
+            tier1
+                .blocks
+                .iter()
+                .any(|b| b.text == "English line." && b.dir == Some(BlockDirection::Ltr)),
+            "LTR block direction should survive Tier-1 DOCX import"
+        );
+        let styled_d = tier1
+            .blocks
+            .iter()
+            .find(|b| b.text.contains("همین الان برویم."))
+            .expect("styled dialogue");
+        assert!(styled_d
+            .spans
+            .as_ref()
+            .is_some_and(|sp| sp.iter().any(|r| r.marks.contains(&InlineMark::Bold))
+                && sp.iter().any(|r| r.marks.contains(&InlineMark::Italic))));
+
+        // External Word edit wins over stale sidecar while keeping template metadata.
+        let edited = import_docx(&rebuild_zip(false, Some(("همین الان برویم.", "فردا برویم."))))
+            .expect("import edited docx");
+        assert!(
+            edited.blocks.iter().any(|b| b.text.contains("فردا برویم.")),
+            "Word edit must override stale sidecar"
+        );
+        assert_eq!(edited.template_id, "iranian_classic_inline");
+        assert_eq!(edited.revisions.len(), 1);
     }
 }
